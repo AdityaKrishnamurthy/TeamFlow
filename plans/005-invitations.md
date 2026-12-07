@@ -37,7 +37,7 @@ cd backend && uv run pytest -q
 `docs/notes/005-invitations.md`: why hash tokens; how the unique constraint prevents double-accept.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:
