@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Computed, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, text
 from sqlalchemy import Enum as SAEnum
@@ -10,6 +10,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
 from app.models.enums import TaskPriority, TaskStatus
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 task_status_enum = SAEnum(
     TaskStatus,
@@ -32,6 +35,14 @@ class Task(TimestampMixin, Base):
         Index("ix_tasks_project_status_position", "project_id", "status", "position"),
         Index("ix_tasks_assignee_id", "assignee_id"),
         Index("ix_tasks_search_vector", "search_vector", postgresql_using="gin"),
+        Index("ix_tasks_project_position_id", "project_id", "position", "id"),
+        Index(
+            "ix_tasks_project_priority_position",
+            "project_id",
+            "priority",
+            "position",
+            "id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -87,6 +98,26 @@ class Task(TimestampMixin, Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    assignee: Mapped["User | None"] = relationship(
+        "User",
+        foreign_keys=[assignee_id],
+        lazy="noload",
+    )
+
+
+Index(
+    "ix_tasks_project_created_at_id",
+    Task.project_id,
+    Task.created_at.desc(),
+    Task.id.desc(),
+)
+Index(
+    "ix_tasks_project_assignee_created_at",
+    Task.project_id,
+    Task.assignee_id,
+    Task.created_at.desc(),
+    Task.id.desc(),
+)
 
 
 class Comment(TimestampMixin, Base):

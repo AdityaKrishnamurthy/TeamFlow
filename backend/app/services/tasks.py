@@ -3,19 +3,35 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, NoReturn
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Numeric, case, cast, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.errors import ProblemDetailError
+from app.core.pagination import decode_cursor, encode_cursor
 from app.models.activity import ActivityLog
 from app.models.enums import TaskPriority, TaskStatus
 from app.models.project import ProjectMember
-from app.models.task import Task
-from app.schemas.tasks import TaskResponse
+from app.models.task import Comment, Task
+from app.schemas.tasks import TaskAssigneeSummary, TaskResponse
 from app.services.activity import serialize_diff_value
 
 POSITION_STEP = Decimal("1000")
 MIN_POSITION_GAP = Decimal("0.000001")
+FAR_FUTURE_DT = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+
+PRIORITY_RANK_EXPR = case(
+    (Task.priority == TaskPriority.URGENT, 4),
+    (Task.priority == TaskPriority.HIGH, 3),
+    (Task.priority == TaskPriority.MEDIUM, 2),
+    else_=1,
+)
+PRIORITY_RANK_MAP: dict[TaskPriority, int] = {
+    TaskPriority.LOW: 1,
+    TaskPriority.MEDIUM: 2,
+    TaskPriority.HIGH: 3,
+    TaskPriority.URGENT: 4,
+}
 
 
 def format_etag(version: int) -> str:
@@ -129,8 +145,58 @@ async def create_task(
         )
     )
     await db.commit()
-    await db.refresh(task)
-    return task
+    return await get_task_or_404(db, project_id=project_id, task_id=task.id)
+
+
+async def hydrate_task_responses(
+    db: AsyncSession,
+    tasks: list[Task],
+) -> list[TaskResponse]:
+    """Hydrate comment counts in a single batched query alongside selectinloaded assignees."""
+    if not tasks:
+        return []
+
+    task_ids = [t.id for t in tasks]
+    rows = (
+        await db.execute(
+            select(Comment.task_id, func.count())
+            .where(Comment.task_id.in_(task_ids))
+            .group_by(Comment.task_id)
+        )
+    ).all()
+    counts: dict[uuid.UUID, int] = {tid: int(cnt) for tid, cnt in rows}
+
+    return [
+        TaskResponse(
+            id=t.id,
+            project_id=t.project_id,
+            title=t.title,
+            description=t.description,
+            status=t.status,
+            priority=t.priority,
+            assignee_id=t.assignee_id,
+            assignee=(
+                TaskAssigneeSummary.model_validate(t.assignee) if t.assignee is not None else None
+            ),
+            comment_count=counts.get(t.id, 0),
+            due_date=t.due_date,
+            position=t.position,
+            version=t.version,
+            created_by=t.created_by,
+            created_at=t.created_at,
+            updated_at=t.updated_at,
+        )
+        for t in tasks
+    ]
+
+
+def _invalid_cursor_error() -> ProblemDetailError:
+    return ProblemDetailError(
+        status_code=400,
+        title="Invalid cursor",
+        detail="Pagination cursor is malformed.",
+        error_type="https://teamflow.dev/problems/invalid-cursor",
+    )
 
 
 async def list_tasks(
@@ -144,27 +210,24 @@ async def list_tasks(
     sort: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
-) -> tuple[list[Task], str | None]:
-    """List tasks with Postgres full-text search, filters, and ranking."""
-    offset = 0
-    if cursor is not None:
-        try:
-            offset = max(int(cursor), 0)
-        except ValueError as exc:
-            raise ProblemDetailError(
-                status_code=400,
-                title="Invalid cursor",
-                detail="Pagination cursor is malformed.",
-                error_type="https://teamflow.dev/problems/invalid-cursor",
-            ) from exc
-
+) -> tuple[list[TaskResponse], str | None]:
+    """List tasks with Postgres full-text search, filters, keyset cursors, and no N+1."""
     cleaned_q = q.strip() if q is not None else ""
     effective_sort = sort or ("relevance" if cleaned_q else "position")
+    if effective_sort == "relevance" and not cleaned_q:
+        effective_sort = "position"
 
-    stmt = select(Task).where(Task.project_id == project_id)
-    tsquery = None
-    if cleaned_q:
-        tsquery = func.websearch_to_tsquery("english", cleaned_q)
+    cursor_data = decode_cursor(cursor, expected_sort=effective_sort) if cursor else None
+
+    tsquery = func.websearch_to_tsquery("english", cleaned_q) if cleaned_q else None
+    rank_expr = (
+        cast(func.ts_rank(Task.search_vector, tsquery), Numeric(12, 6))
+        if tsquery is not None
+        else None
+    )
+
+    stmt = select(Task).options(selectinload(Task.assignee)).where(Task.project_id == project_id)
+    if tsquery is not None:
         stmt = stmt.where(Task.search_vector.op("@@")(tsquery))
     if status is not None:
         stmt = stmt.where(Task.status == status)
@@ -173,23 +236,110 @@ async def list_tasks(
     if priority is not None:
         stmt = stmt.where(Task.priority == priority)
 
-    if effective_sort == "relevance" and tsquery is not None:
-        rank = func.ts_rank(Task.search_vector, tsquery)
-        stmt = stmt.order_by(rank.desc(), Task.id.desc())
+    if cursor_data is not None:
+        try:
+            cursor_id = uuid.UUID(str(cursor_data["id"]))
+            if effective_sort == "relevance" and rank_expr is not None:
+                cursor_rank = Decimal(str(cursor_data["v"]))
+                stmt = stmt.where(tuple_(rank_expr, Task.id) < (cursor_rank, cursor_id))
+            elif effective_sort == "created_at":
+                cursor_dt = datetime.fromisoformat(str(cursor_data["v"]))
+                stmt = stmt.where(tuple_(Task.created_at, Task.id) < (cursor_dt, cursor_id))
+            elif effective_sort == "due_date":
+                cursor_is_null = bool(cursor_data["n"])
+                cursor_due = (
+                    FAR_FUTURE_DT
+                    if cursor_is_null
+                    else datetime.fromisoformat(str(cursor_data["v"]))
+                )
+                stmt = stmt.where(
+                    tuple_(
+                        Task.due_date.is_(None),
+                        func.coalesce(Task.due_date, FAR_FUTURE_DT),
+                        Task.id,
+                    )
+                    > (cursor_is_null, cursor_due, cursor_id)
+                )
+            elif effective_sort == "priority":
+                cursor_rank_int = int(cursor_data["r"])
+                cursor_pos = Decimal(str(cursor_data["p"]))
+                stmt = stmt.where(
+                    tuple_(PRIORITY_RANK_EXPR, -Task.position, Task.id)
+                    < (cursor_rank_int, -cursor_pos, cursor_id)
+                )
+            else:
+                cursor_pos = Decimal(str(cursor_data["v"]))
+                stmt = stmt.where(tuple_(Task.position, Task.id) > (cursor_pos, cursor_id))
+        except (KeyError, ValueError, ArithmeticError) as exc:
+            raise _invalid_cursor_error() from exc
+
+    if effective_sort == "relevance" and rank_expr is not None:
+        stmt = stmt.order_by(rank_expr.desc(), Task.id.desc())
     elif effective_sort == "created_at":
         stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
     elif effective_sort == "due_date":
-        stmt = stmt.order_by(Task.due_date.asc().nulls_last(), Task.id.asc())
+        stmt = stmt.order_by(
+            Task.due_date.is_(None).asc(),
+            func.coalesce(Task.due_date, FAR_FUTURE_DT).asc(),
+            Task.id.asc(),
+        )
     elif effective_sort == "priority":
-        stmt = stmt.order_by(Task.priority.desc(), Task.position.asc(), Task.id.asc())
+        stmt = stmt.order_by(PRIORITY_RANK_EXPR.desc(), Task.position.asc(), Task.id.asc())
     else:
-        stmt = stmt.order_by(Task.status.asc(), Task.position.asc(), Task.id.asc())
+        stmt = stmt.order_by(Task.position.asc(), Task.id.asc())
 
-    rows = list((await db.execute(stmt.offset(offset).limit(limit + 1))).scalars().all())
-    has_more = len(rows) > limit
-    items = rows[:limit]
-    next_cursor = str(offset + limit) if has_more else None
-    return items, next_cursor
+    stmt = stmt.limit(limit + 1)
+
+    if effective_sort == "relevance" and rank_expr is not None:
+        raw_rows = (await db.execute(stmt.add_columns(rank_expr.label("search_rank")))).all()
+        has_more = len(raw_rows) > limit
+        page_rows = raw_rows[:limit]
+        items = [row._tuple()[0] for row in page_rows]
+        next_cursor = None
+        if has_more and page_rows:
+            last_row = page_rows[-1]
+            last_task_obj: Task = last_row[0]
+            last_rank: Decimal = last_row[1]
+            next_cursor = encode_cursor(
+                {"sort": effective_sort, "v": str(last_rank), "id": str(last_task_obj.id)}
+            )
+    else:
+        raw_tasks = list((await db.execute(stmt)).scalars().all())
+        has_more = len(raw_tasks) > limit
+        items = raw_tasks[:limit]
+        next_cursor = None
+        if has_more and items:
+            last_task = items[-1]
+            if effective_sort == "created_at":
+                cursor_payload: dict[str, Any] = {
+                    "sort": effective_sort,
+                    "v": last_task.created_at.isoformat(),
+                    "id": str(last_task.id),
+                }
+            elif effective_sort == "due_date":
+                cursor_payload = {
+                    "sort": effective_sort,
+                    "n": last_task.due_date is None,
+                    "v": last_task.due_date.isoformat() if last_task.due_date else None,
+                    "id": str(last_task.id),
+                }
+            elif effective_sort == "priority":
+                cursor_payload = {
+                    "sort": effective_sort,
+                    "r": PRIORITY_RANK_MAP[last_task.priority],
+                    "p": str(last_task.position),
+                    "id": str(last_task.id),
+                }
+            else:
+                cursor_payload = {
+                    "sort": effective_sort,
+                    "v": str(last_task.position),
+                    "id": str(last_task.id),
+                }
+            next_cursor = encode_cursor(cursor_payload)
+
+    hydrated = await hydrate_task_responses(db, items)
+    return hydrated, next_cursor
 
 
 async def get_task_or_404(
@@ -198,9 +348,13 @@ async def get_task_or_404(
     project_id: uuid.UUID,
     task_id: uuid.UUID,
 ) -> Task:
-    """Load a task within a project or raise 404."""
+    """Load a task within a project (with assignee) or raise 404."""
     task = (
-        await db.execute(select(Task).where(Task.id == task_id, Task.project_id == project_id))
+        await db.execute(
+            select(Task)
+            .options(selectinload(Task.assignee))
+            .where(Task.id == task_id, Task.project_id == project_id)
+        )
     ).scalar_one_or_none()
     if task is None:
         raise ProblemDetailError(
@@ -212,8 +366,7 @@ async def get_task_or_404(
     return task
 
 
-def _raise_version_conflict(current_task: Task) -> NoReturn:
-    current_payload = to_task_response(current_task).model_dump(mode="json")
+def _raise_version_conflict(current_task: Task, current_response: TaskResponse) -> NoReturn:
     raise ProblemDetailError(
         status_code=409,
         title="Task version conflict",
@@ -223,7 +376,7 @@ def _raise_version_conflict(current_task: Task) -> NoReturn:
         ),
         error_type="https://teamflow.dev/problems/version-conflict",
         headers={"ETag": format_etag(current_task.version)},
-        extra={"current": current_payload},
+        extra={"current": current_response.model_dump(mode="json")},
     )
 
 
@@ -286,7 +439,8 @@ async def update_task_fields(
     if updated is None:
         await db.rollback()
         current = await get_task_or_404(db, project_id=project_id, task_id=task_id)
-        _raise_version_conflict(current)
+        hydrated = (await hydrate_task_responses(db, [current]))[0]
+        _raise_version_conflict(current, hydrated)
 
     diff: dict[str, Any] = {}
     for field, old_val in old_snapshot.items():
@@ -308,8 +462,7 @@ async def update_task_fields(
         )
     )
     await db.commit()
-    await db.refresh(updated)
-    return updated
+    return await get_task_or_404(db, project_id=project_id, task_id=updated.id)
 
 
 async def move_task(
@@ -323,10 +476,7 @@ async def move_task(
     prev_task_id: uuid.UUID | None,
     next_task_id: uuid.UUID | None,
 ) -> tuple[Task, bool]:
-    """Move a task to a target status and fractional position, renormalizing small gaps.
-
-    Returns (updated_task, renormalized).
-    """
+    """Move a task to a target status and fractional position, renormalizing small gaps."""
     if prev_task_id == task_id or next_task_id == task_id:
         raise ProblemDetailError(
             status_code=422,
@@ -344,7 +494,8 @@ async def move_task(
 
     existing = await get_task_or_404(db, project_id=project_id, task_id=task_id)
     if existing.version != expected_version:
-        _raise_version_conflict(existing)
+        hydrated = (await hydrate_task_responses(db, [existing]))[0]
+        _raise_version_conflict(existing, hydrated)
     old_status = existing.status
     old_position = existing.position
 
@@ -440,7 +591,8 @@ async def move_task(
     if updated is None:
         await db.rollback()
         current = await get_task_or_404(db, project_id=project_id, task_id=task_id)
-        _raise_version_conflict(current)
+        hydrated = (await hydrate_task_responses(db, [current]))[0]
+        _raise_version_conflict(current, hydrated)
 
     if needs_renorm:
         ordered_siblings: list[Task | None] = [
@@ -471,8 +623,8 @@ async def move_task(
         )
     )
     await db.commit()
-    await db.refresh(updated)
-    return updated, needs_renorm
+    reloaded = await get_task_or_404(db, project_id=project_id, task_id=updated.id)
+    return reloaded, needs_renorm
 
 
 async def delete_task(
@@ -499,6 +651,6 @@ async def delete_task(
     await db.commit()
 
 
-def to_task_response(task: Task) -> TaskResponse:
-    """Convert a Task ORM model to its API response schema."""
-    return TaskResponse.model_validate(task)
+async def to_single_task_response(db: AsyncSession, task: Task) -> TaskResponse:
+    """Hydrate a single Task ORM model into a TaskResponse."""
+    return (await hydrate_task_responses(db, [task]))[0]

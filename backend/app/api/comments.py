@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -12,7 +12,12 @@ from app.permissions import (
     require_comment_edit,
     require_task,
 )
-from app.schemas.comments import CommentCreateRequest, CommentResponse, CommentUpdateRequest
+from app.schemas.comments import (
+    CommentCreateRequest,
+    CommentPageResponse,
+    CommentResponse,
+    CommentUpdateRequest,
+)
 from app.services.comments import create_comment, delete_comment, list_comments, update_comment
 
 task_comments_router = APIRouter(prefix="/tasks/{task_id}/comments", tags=["comments"])
@@ -35,13 +40,16 @@ async def create_comment_endpoint(
     )
 
 
-@task_comments_router.get("", response_model=list[CommentResponse])
+@task_comments_router.get("", response_model=CommentPageResponse)
 async def list_comments_endpoint(
     ctx: Annotated[TaskContext, Depends(require_task(Action.PROJECT_VIEW))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[CommentResponse]:
-    """List comments on a task."""
-    return await list_comments(db, task_id=ctx.task.id)
+    cursor: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> CommentPageResponse:
+    """List comments on a task with keyset cursor pagination."""
+    items, next_cursor = await list_comments(db, task_id=ctx.task.id, cursor=cursor, limit=limit)
+    return CommentPageResponse(items=items, next_cursor=next_cursor)
 
 
 @comments_router.patch("/{comment_id}", response_model=CommentResponse)

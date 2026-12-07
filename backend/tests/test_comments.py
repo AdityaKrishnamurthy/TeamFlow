@@ -64,7 +64,7 @@ async def test_comments_crud_and_author_permissions(
         headers={"Authorization": f"Bearer {viewer_token}"},
     )
     assert listed.status_code == 200
-    assert [c["id"] for c in listed.json()] == [owner_cmt_id, member_cmt_id]
+    assert [c["id"] for c in listed.json()["items"]] == [owner_cmt_id, member_cmt_id]
 
     # Member can edit own comment, but not owner's comment.
     edited = await client.patch(
@@ -118,3 +118,55 @@ async def test_comments_crud_and_author_permissions(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
     ).status_code == 204
+
+
+async def test_comments_cursor_pagination(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    project_id, users = await _setup_project_users(
+        client, db_session, test_settings, prefix="cmtpage"
+    )
+    member_token = users["member"][1]
+    task_id = (
+        await client.post(
+            f"/projects/{project_id}/tasks",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={"title": "Paginated comments"},
+        )
+    ).json()["id"]
+
+    created_ids: list[str] = []
+    for idx in range(5):
+        resp = await client.post(
+            f"/tasks/{task_id}/comments",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={"body": f"Comment #{idx}"},
+        )
+        created_ids.append(resp.json()["id"])
+
+    p1 = (
+        await client.get(
+            f"/tasks/{task_id}/comments",
+            headers={"Authorization": f"Bearer {member_token}"},
+            params={"limit": 2},
+        )
+    ).json()
+    p2 = (
+        await client.get(
+            f"/tasks/{task_id}/comments",
+            headers={"Authorization": f"Bearer {member_token}"},
+            params={"limit": 2, "cursor": p1["next_cursor"]},
+        )
+    ).json()
+    p3 = (
+        await client.get(
+            f"/tasks/{task_id}/comments",
+            headers={"Authorization": f"Bearer {member_token}"},
+            params={"limit": 2, "cursor": p2["next_cursor"]},
+        )
+    ).json()
+
+    assert [c["id"] for c in p1["items"] + p2["items"] + p3["items"]] == created_ids
+    assert p3["next_cursor"] is None

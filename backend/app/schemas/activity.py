@@ -17,3 +17,10 @@ class ActivityLogResponse(BaseModel):
     action: str
     metadata: dict[str, Any]
     created_at: datetime
+
+
+class ActivityPageResponse(BaseModel):
+    """Cursor-paginated project activity feed."""
+
+    items: list[ActivityLogResponse]
+    next_cursor: str | None = None

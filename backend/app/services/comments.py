@@ -1,9 +1,11 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import ProblemDetailError
+from app.core.pagination import decode_cursor, encode_cursor
 from app.models.activity import ActivityLog
 from app.models.task import Comment
 from app.models.user import User
@@ -50,17 +52,46 @@ async def create_comment(
     return _to_comment_response(comment, author.name)
 
 
-async def list_comments(db: AsyncSession, *, task_id: uuid.UUID) -> list[CommentResponse]:
-    """List comments for a task chronologically (oldest first)."""
+async def list_comments(
+    db: AsyncSession,
+    *,
+    task_id: uuid.UUID,
+    cursor: str | None = None,
+    limit: int = 50,
+) -> tuple[list[CommentResponse], str | None]:
+    """List comments for a task chronologically with keyset cursor pagination."""
+    stmt = (
+        select(Comment, User.name)
+        .outerjoin(User, User.id == Comment.author_id)
+        .where(Comment.task_id == task_id)
+    )
+    if cursor is not None:
+        data = decode_cursor(cursor)
+        try:
+            cursor_dt = datetime.fromisoformat(str(data["v"]))
+            cursor_id = uuid.UUID(str(data["id"]))
+        except (KeyError, ValueError) as exc:
+            raise ProblemDetailError(
+                status_code=400,
+                title="Invalid cursor",
+                detail="Pagination cursor is malformed.",
+                error_type="https://teamflow.dev/problems/invalid-cursor",
+            ) from exc
+        stmt = stmt.where(tuple_(Comment.created_at, Comment.id) > (cursor_dt, cursor_id))
+
     rows = (
-        await db.execute(
-            select(Comment, User.name)
-            .outerjoin(User, User.id == Comment.author_id)
-            .where(Comment.task_id == task_id)
-            .order_by(Comment.created_at.asc(), Comment.id.asc())
-        )
+        await db.execute(stmt.order_by(Comment.created_at.asc(), Comment.id.asc()).limit(limit + 1))
     ).all()
-    return [_to_comment_response(comment, author_name) for comment, author_name in rows]
+    has_more = len(rows) > limit
+    page_rows = rows[:limit]
+    items = [_to_comment_response(comment, author_name) for comment, author_name in page_rows]
+    next_cursor = None
+    if has_more and page_rows:
+        last_comment = page_rows[-1][0]
+        next_cursor = encode_cursor(
+            {"v": last_comment.created_at.isoformat(), "id": str(last_comment.id)}
+        )
+    return items, next_cursor
 
 
 async def update_comment(

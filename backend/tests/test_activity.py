@@ -73,7 +73,8 @@ async def test_activity_feed_records_compact_diffs_newest_first(
         headers={"Authorization": f"Bearer {viewer_token}"},
     )
     assert feed_resp.status_code == 200
-    actions = [row["action"] for row in feed_resp.json()]
+    feed_items = feed_resp.json()["items"]
+    actions = [row["action"] for row in feed_items]
     assert actions == [
         "task.deleted",
         "comment.deleted",
@@ -84,7 +85,7 @@ async def test_activity_feed_records_compact_diffs_newest_first(
         "task.created",
         "project.created",
     ]
-    rows_by_action = {row["action"]: row for row in feed_resp.json()}
+    rows_by_action = {row["action"]: row for row in feed_items}
     assert rows_by_action["task.updated"]["metadata"] == {
         "title": ["Initial Title", "Renamed Title"],
         "priority": ["medium", "urgent"],
@@ -196,3 +197,42 @@ async def test_viewer_cannot_create_edit_move_or_delete_tasks(
             headers={"Authorization": f"Bearer {viewer_token}"},
         )
     ).status_code == 403
+
+
+async def test_activity_cursor_pagination(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    project_id, users = await _setup_project_users(
+        client, db_session, test_settings, prefix="actpage"
+    )
+    member_token = users["member"][1]
+
+    for idx in range(5):
+        await client.post(
+            f"/projects/{project_id}/tasks",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={"title": f"Task #{idx}"},
+        )
+
+    all_items: list[str] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": 2}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = (
+            await client.get(
+                f"/projects/{project_id}/activity",
+                headers={"Authorization": f"Bearer {member_token}"},
+                params=params,
+            )
+        ).json()
+        all_items.extend(row["id"] for row in page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+
+    assert len(all_items) == 6
+    assert len(set(all_items)) == 6

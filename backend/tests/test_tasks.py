@@ -15,7 +15,8 @@ from app.models.user import User
 from app.services.tasks import move_task
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 
@@ -442,3 +443,147 @@ async def test_full_text_search_stems_words_and_ranks_title_above_description(
     assert resp.status_code == 200
     returned_ids = [t["id"] for t in resp.json()["items"]]
     assert returned_ids == [title_match, desc_match]
+
+
+async def test_keyset_pagination_filters_and_constant_sql_query_count(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+    test_settings: Settings,
+) -> None:
+    project_small, users = await _setup_project_users(
+        client, db_session, test_settings, prefix="keyset"
+    )
+    member_user, member_token = users["member"]
+    owner_user, owner_token = users["owner"]
+
+    project_large = (
+        await client.post(
+            "/projects",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={"name": "Large Query Count Project"},
+        )
+    ).json()["id"]
+
+    # Create 5 tasks in small project with assignees and comments.
+    for idx in range(5):
+        t = (
+            await client.post(
+                f"/projects/{project_small}/tasks",
+                headers={"Authorization": f"Bearer {member_token}"},
+                json={
+                    "title": f"Small task {idx}",
+                    "assignee_id": str(member_user.id if idx % 2 == 0 else owner_user.id),
+                    "priority": "high" if idx < 2 else "low",
+                },
+            )
+        ).json()
+        await client.post(
+            f"/tasks/{t['id']}/comments",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={"body": "Hydrated comment"},
+        )
+
+    # Create 60 tasks in large project (12x larger).
+    for idx in range(60):
+        t = (
+            await client.post(
+                f"/projects/{project_large}/tasks",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={
+                    "title": f"Large task {idx}",
+                    "assignee_id": str(owner_user.id),
+                    "priority": "urgent" if idx % 3 == 0 else "medium",
+                },
+            )
+        ).json()
+        if idx % 2 == 0:
+            await client.post(
+                f"/tasks/{t['id']}/comments",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"body": "Large comment"},
+            )
+
+    # Verify keyset pagination walks all 60 tasks with no duplicates or gaps.
+    seen_ids: list[str] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"sort": "created_at", "limit": 17}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page_resp = await client.get(
+            f"/projects/{project_large}/tasks",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            params=params,
+        )
+        assert page_resp.status_code == 200
+        page_data = page_resp.json()
+        seen_ids.extend(item["id"] for item in page_data["items"])
+        cursor = page_data["next_cursor"]
+        if cursor is None:
+            break
+
+    assert len(seen_ids) == 60
+    assert len(set(seen_ids)) == 60
+
+    # Verify sort mismatch or malformed cursor yields 400.
+    first_page = (
+        await client.get(
+            f"/projects/{project_large}/tasks",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            params={"sort": "created_at", "limit": 10},
+        )
+    ).json()
+    assert (
+        await client.get(
+            f"/projects/{project_large}/tasks",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            params={"sort": "position", "cursor": first_page["next_cursor"]},
+        )
+    ).status_code == 400
+    assert (
+        await client.get(
+            f"/projects/{project_large}/tasks",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            params={"cursor": "not-base64-json"},
+        )
+    ).status_code == 400
+
+    # Verify constant SQL query count regardless of task count (5 tasks vs 60 tasks).
+    sql_counts: list[int] = []
+
+    def count_queries(
+        conn: Connection,
+        cursor_obj: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        if statement.lstrip().upper().startswith("SELECT"):
+            sql_counts[-1] += 1
+
+    event.listen(db_engine.sync_engine, "before_cursor_execute", count_queries)
+    try:
+        sql_counts.append(0)
+        small_resp = await client.get(
+            f"/projects/{project_small}/tasks",
+            headers={"Authorization": f"Bearer {member_token}"},
+            params={"limit": 100},
+        )
+        assert small_resp.status_code == 200
+        assert all(item["comment_count"] == 1 for item in small_resp.json()["items"])
+        assert all(item["assignee"] is not None for item in small_resp.json()["items"])
+
+        sql_counts.append(0)
+        large_resp = await client.get(
+            f"/projects/{project_large}/tasks",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            params={"limit": 100},
+        )
+        assert large_resp.status_code == 200
+        assert len(large_resp.json()["items"]) == 60
+    finally:
+        event.remove(db_engine.sync_engine, "before_cursor_execute", count_queries)
+
+    assert sql_counts[0] == sql_counts[1] == 5

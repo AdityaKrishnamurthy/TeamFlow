@@ -22,7 +22,7 @@ from app.services.tasks import (
     list_tasks,
     move_task,
     parse_if_match,
-    to_task_response,
+    to_single_task_response,
     update_task_fields,
 )
 
@@ -49,7 +49,7 @@ async def create_task_endpoint(
         due_date=body.due_date,
     )
     response.headers["ETag"] = format_etag(task.version)
-    return to_task_response(task)
+    return await to_single_task_response(db, task)
 
 
 @router.get("", response_model=TaskPageResponse)
@@ -67,7 +67,7 @@ async def list_tasks_endpoint(
     cursor: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> TaskPageResponse:
-    """List and filter tasks in the project."""
+    """List and filter tasks in the project with keyset cursor pagination."""
     items, next_cursor = await list_tasks(
         db,
         project_id=ctx.project.id,
@@ -79,10 +79,7 @@ async def list_tasks_endpoint(
         cursor=cursor,
         limit=limit,
     )
-    return TaskPageResponse(
-        items=[to_task_response(t) for t in items],
-        next_cursor=next_cursor,
-    )
+    return TaskPageResponse(items=items, next_cursor=next_cursor)
 
 
 @router.get("/{task_id}", response_model=TaskResponse)
@@ -95,7 +92,7 @@ async def get_task_endpoint(
     """Fetch a single task in the project with its ETag version."""
     task = await get_task_or_404(db, project_id=ctx.project.id, task_id=task_id)
     response.headers["ETag"] = format_etag(task.version)
-    return to_task_response(task)
+    return await to_single_task_response(db, task)
 
 
 @router.patch("/{task_id}", response_model=TaskResponse)
@@ -124,7 +121,7 @@ async def update_task_endpoint(
         fields_set=set(body.model_fields_set),
     )
     response.headers["ETag"] = format_etag(task.version)
-    return to_task_response(task)
+    return await to_single_task_response(db, task)
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -159,4 +156,4 @@ async def move_task_endpoint(
         next_task_id=body.next_task_id,
     )
     response.headers["ETag"] = format_etag(task.version)
-    return to_task_response(task)
+    return await to_single_task_response(db, task)

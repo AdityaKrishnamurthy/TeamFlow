@@ -43,3 +43,10 @@ class CommentResponse(BaseModel):
     edited_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class CommentPageResponse(BaseModel):
+    """Cursor-paginated comment list."""
+
+    items: list[CommentResponse]
+    next_cursor: str | None = None

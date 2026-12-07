@@ -47,6 +47,16 @@ class TaskUpdateRequest(BaseModel):
         return cleaned
 
 
+class TaskAssigneeSummary(BaseModel):
+    """Lightweight assignee summary hydrated onto task responses."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    email: str
+
+
 class TaskResponse(BaseModel):
     """Serialized task representation."""
 
@@ -59,6 +69,8 @@ class TaskResponse(BaseModel):
     status: TaskStatus
     priority: TaskPriority
     assignee_id: uuid.UUID | None
+    assignee: TaskAssigneeSummary | None = None
+    comment_count: int = 0
     due_date: datetime | None
     position: Decimal
     version: int
