@@ -13,6 +13,7 @@ from app.models.task import Task
 from app.schemas.tasks import TaskResponse
 
 POSITION_STEP = Decimal("1000")
+MIN_POSITION_GAP = Decimal("0.000001")
 
 
 def format_etag(version: int) -> str:
@@ -224,6 +225,153 @@ async def update_task_fields(
     await db.commit()
     await db.refresh(updated)
     return updated
+
+
+async def move_task(
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    expected_version: int,
+    target_status: TaskStatus,
+    prev_task_id: uuid.UUID | None,
+    next_task_id: uuid.UUID | None,
+) -> tuple[Task, bool]:
+    """Move a task to a target status and fractional position, renormalizing small gaps.
+
+    Returns (updated_task, renormalized).
+    """
+    if prev_task_id == task_id or next_task_id == task_id:
+        raise ProblemDetailError(
+            status_code=422,
+            title="Invalid task move",
+            detail="A task cannot be positioned relative to itself.",
+            error_type="https://teamflow.dev/problems/invalid-move",
+        )
+    if prev_task_id is not None and prev_task_id == next_task_id:
+        raise ProblemDetailError(
+            status_code=422,
+            title="Invalid task move",
+            detail="prev_task_id and next_task_id must be distinct.",
+            error_type="https://teamflow.dev/problems/invalid-move",
+        )
+
+    existing = await get_task_or_404(db, project_id=project_id, task_id=task_id)
+    if existing.version != expected_version:
+        _raise_version_conflict(existing)
+
+    column_tasks = list(
+        (
+            await db.execute(
+                select(Task)
+                .where(
+                    Task.project_id == project_id,
+                    Task.status == target_status,
+                    Task.id != task_id,
+                )
+                .order_by(Task.position.asc(), Task.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    id_to_idx = {t.id: idx for idx, t in enumerate(column_tasks)}
+    if prev_task_id is not None and prev_task_id not in id_to_idx:
+        raise ProblemDetailError(
+            status_code=422,
+            title="Invalid task move",
+            detail="prev_task_id is not in the target status column.",
+            error_type="https://teamflow.dev/problems/invalid-move",
+        )
+    if next_task_id is not None and next_task_id not in id_to_idx:
+        raise ProblemDetailError(
+            status_code=422,
+            title="Invalid task move",
+            detail="next_task_id is not in the target status column.",
+            error_type="https://teamflow.dev/problems/invalid-move",
+        )
+
+    if prev_task_id is not None and next_task_id is not None:
+        prev_idx = id_to_idx[prev_task_id]
+        next_idx = id_to_idx[next_task_id]
+        if prev_idx >= next_idx:
+            raise ProblemDetailError(
+                status_code=422,
+                title="Invalid task move",
+                detail="prev_task_id must appear before next_task_id in the column.",
+                error_type="https://teamflow.dev/problems/invalid-move",
+            )
+        insert_idx = prev_idx + 1
+    elif prev_task_id is not None:
+        insert_idx = id_to_idx[prev_task_id] + 1
+    elif next_task_id is not None:
+        insert_idx = id_to_idx[next_task_id]
+    else:
+        insert_idx = len(column_tasks)
+
+    left = column_tasks[insert_idx - 1] if insert_idx > 0 else None
+    right = column_tasks[insert_idx] if insert_idx < len(column_tasks) else None
+
+    needs_renorm = False
+    if left is None and right is None:
+        new_position = POSITION_STEP
+    elif left is None and right is not None:
+        new_position = right.position - POSITION_STEP
+    elif left is not None and right is None:
+        new_position = left.position + POSITION_STEP
+    else:
+        assert left is not None and right is not None
+        gap = right.position - left.position
+        if gap <= MIN_POSITION_GAP:
+            needs_renorm = True
+            new_position = Decimal(insert_idx + 1) * POSITION_STEP
+        else:
+            new_position = (left.position + right.position) / Decimal(2)
+
+    now = datetime.now(UTC)
+    updated = (
+        await db.execute(
+            update(Task)
+            .where(
+                Task.id == task_id,
+                Task.project_id == project_id,
+                Task.version == expected_version,
+            )
+            .values(
+                status=target_status,
+                position=new_position,
+                version=Task.version + 1,
+                updated_at=now,
+            )
+            .returning(Task)
+        )
+    ).scalar_one_or_none()
+
+    if updated is None:
+        await db.rollback()
+        current = await get_task_or_404(db, project_id=project_id, task_id=task_id)
+        _raise_version_conflict(current)
+
+    if needs_renorm:
+        ordered_siblings: list[Task | None] = [
+            *column_tasks[:insert_idx],
+            None,
+            *column_tasks[insert_idx:],
+        ]
+        for idx, sibling in enumerate(ordered_siblings, start=1):
+            if sibling is None:
+                continue
+            target_pos = Decimal(idx) * POSITION_STEP
+            if sibling.position != target_pos:
+                await db.execute(
+                    update(Task).where(Task.id == sibling.id).values(position=target_pos)
+                )
+
+    await db.commit()
+    await db.refresh(updated)
+    return updated, needs_renorm
 
 
 async def delete_task(

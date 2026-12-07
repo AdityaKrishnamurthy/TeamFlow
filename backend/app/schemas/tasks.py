@@ -65,3 +65,11 @@ class TaskResponse(BaseModel):
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+
+
+class TaskMoveRequest(BaseModel):
+    """Payload for moving a task to a column and fractional position between neighbors."""
+
+    status: TaskStatus
+    prev_task_id: uuid.UUID | None = None
+    next_task_id: uuid.UUID | None = None

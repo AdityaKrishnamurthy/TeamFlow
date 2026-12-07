@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from collections.abc import AsyncGenerator
 
 from app.auth.passwords import hash_password
@@ -7,12 +8,14 @@ from app.core.config import Settings
 from app.db.redis import get_redis
 from app.db.session import create_session_factory, get_db
 from app.main import create_app
-from app.models.enums import ProjectRole
+from app.models.enums import ProjectRole, TaskStatus
 from app.models.project import Project, ProjectMember
+from app.models.task import Task
 from app.models.user import User
+from app.services.tasks import move_task
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 
@@ -299,3 +302,99 @@ async def test_concurrent_task_updates_produce_one_200_and_one_409(
             if owner_id is not None:
                 await cleanup_db.execute(delete(User).where(User.id == owner_id))
             await cleanup_db.commit()
+
+
+async def test_task_move_fractional_positions_and_1000_gap_splits(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    project_id, users = await _setup_project_users(client, db_session, test_settings, prefix="move")
+    member_token = users["member"][1]
+    viewer_token = users["viewer"][1]
+
+    created_ids: list[str] = []
+    for title in ("Task A", "Task B", "Task C", "Task D"):
+        resp = await client.post(
+            f"/projects/{project_id}/tasks",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={"title": title, "status": "todo"},
+        )
+        assert resp.status_code == 201
+        created_ids.append(resp.json()["id"])
+
+    id_a, id_b, id_c, id_d = created_ids
+
+    # Viewer cannot move tasks (403); missing If-Match -> 428.
+    assert (
+        await client.post(
+            f"/projects/{project_id}/tasks/{id_c}/move",
+            headers={"Authorization": f"Bearer {viewer_token}", "If-Match": '"1"'},
+            json={"status": "todo", "prev_task_id": id_a, "next_task_id": id_b},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{project_id}/tasks/{id_c}/move",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={"status": "todo", "prev_task_id": id_a, "next_task_id": id_b},
+        )
+    ).status_code == 428
+
+    # Move C between A and B -> [A, C, B, D].
+    move_resp = await client.post(
+        f"/projects/{project_id}/tasks/{id_c}/move",
+        headers={"Authorization": f"Bearer {member_token}", "If-Match": '"1"'},
+        json={"status": "todo", "prev_task_id": id_a, "next_task_id": id_b},
+    )
+    assert move_resp.status_code == 200
+    assert move_resp.headers["etag"] == '"2"'
+    assert move_resp.json()["position"] == "1500"
+
+    listed = await client.get(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+    )
+    assert [t["id"] for t in listed.json()] == [id_a, id_c, id_b, id_d]
+
+    # Now perform 1,000 consecutive moves into the exact gap right after A,
+    # alternating C and D so every move halves the gap and triggers renormalization.
+    project_uuid = uuid.UUID(project_id)
+    versions = {uuid.UUID(id_c): 2, uuid.UUID(id_d): 1}
+    first_after_a = uuid.UUID(id_c)
+    moving = uuid.UUID(id_d)
+    renorm_count = 0
+
+    for _ in range(1000):
+        moved_task, renormalized = await move_task(
+            db_session,
+            project_id=project_uuid,
+            task_id=moving,
+            expected_version=versions[moving],
+            target_status=TaskStatus.TODO,
+            prev_task_id=uuid.UUID(id_a),
+            next_task_id=first_after_a,
+        )
+        versions[moving] = moved_task.version
+        if renormalized:
+            renorm_count += 1
+        moving, first_after_a = first_after_a, moving
+
+    assert renorm_count >= 25
+    ordered = (
+        (
+            await db_session.execute(
+                select(Task)
+                .where(Task.project_id == project_uuid, Task.status == TaskStatus.TODO)
+                .order_by(Task.position.asc(), Task.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [t.id for t in ordered] == [
+        uuid.UUID(id_a),
+        first_after_a,
+        moving,
+        uuid.UUID(id_b),
+    ]

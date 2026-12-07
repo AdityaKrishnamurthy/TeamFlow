@@ -6,13 +6,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.permissions import Action, ProjectContext, require
-from app.schemas.tasks import TaskCreateRequest, TaskResponse, TaskUpdateRequest
+from app.schemas.tasks import (
+    TaskCreateRequest,
+    TaskMoveRequest,
+    TaskResponse,
+    TaskUpdateRequest,
+)
 from app.services.tasks import (
     create_task,
     delete_task,
     format_etag,
     get_task_or_404,
     list_tasks,
+    move_task,
     parse_if_match,
     to_task_response,
     update_task_fields,
@@ -103,3 +109,27 @@ async def delete_task_endpoint(
 ) -> None:
     """Delete a task (admin or owner only)."""
     await delete_task(db, project_id=ctx.project.id, task_id=task_id)
+
+
+@router.post("/{task_id}/move", response_model=TaskResponse)
+async def move_task_endpoint(
+    task_id: uuid.UUID,
+    body: TaskMoveRequest,
+    response: Response,
+    ctx: Annotated[ProjectContext, Depends(require(Action.TASK_MOVE))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+) -> TaskResponse:
+    """Move a task across columns or positions using fractional indexing."""
+    expected_version = parse_if_match(if_match)
+    task, _ = await move_task(
+        db,
+        project_id=ctx.project.id,
+        task_id=task_id,
+        expected_version=expected_version,
+        target_status=body.status,
+        prev_task_id=body.prev_task_id,
+        next_task_id=body.next_task_id,
+    )
+    response.headers["ETag"] = format_etag(task.version)
+    return to_task_response(task)
