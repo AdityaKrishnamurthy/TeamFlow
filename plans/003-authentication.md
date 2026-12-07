@@ -46,7 +46,7 @@ cd backend && uv run pytest -q --cov=app/auth --cov-report=term-missing && uv ru
 `docs/notes/003-auth.md`: sequence diagram of login → refresh → reuse detected; why refresh tokens are hashed, why cookies are httpOnly, why access tokens are short-lived.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:
