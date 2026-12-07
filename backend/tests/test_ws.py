@@ -9,11 +9,22 @@ import jwt
 from app.auth.passwords import hash_password
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
-from app.models.enums import ProjectRole
+from app.db.session import create_session_factory
+from app.models.activity import ActivityLog
+from app.models.enums import ProjectRole, TaskPriority, TaskStatus
+from app.models.outbox import OutboxEvent
 from app.models.project import Project, ProjectMember
+from app.models.task import Task
 from app.models.user import User
+from app.outbox import emit
+from app.realtime import RealtimeManager
+from app.services.outbox_handlers import build_outbox_handlers
+from app.services.outbox_relay import relay_once
+from app.services.tasks import create_task
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession
+from redis.asyncio import Redis
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 
 class ASGIWebSocketSession:
@@ -26,6 +37,7 @@ class ASGIWebSocketSession:
         *,
         query_string: str = "",
         headers: list[tuple[bytes, bytes]] | None = None,
+        send_gate: asyncio.Event | None = None,
     ) -> None:
         self.app = app
         self.in_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -33,6 +45,7 @@ class ASGIWebSocketSession:
         self.accepted = False
         self.close_code: int | None = None
         self.close_reason: str | None = None
+        self.send_gate = send_gate
         self._task: asyncio.Task[None] | None = None
         self.scope: dict[str, Any] = {
             "type": "websocket",
@@ -54,6 +67,8 @@ class ASGIWebSocketSession:
             return await self.in_queue.get()
 
         async def send(message: dict[str, Any]) -> None:
+            if self.send_gate is not None and message.get("type") == "websocket.send":
+                await self.send_gate.wait()
             await self.out_queue.put(message)
 
         await self.in_queue.put({"type": "websocket.connect"})
@@ -212,3 +227,149 @@ async def test_ws_accepts_member_and_viewer_then_cleans_up_on_disconnect(
     # Wait briefly for task teardown after disconnect
     await asyncio.sleep(0.05)
     assert manager.connection_count(str(project.id)) == 0
+
+
+async def test_ws_fans_out_committed_board_events_and_ignores_rollback(
+    test_app: FastAPI,
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    async with session_factory() as setup_db:
+        project, owner, owner_token, _, viewer_token, _, _ = await _setup_ws_project(
+            setup_db, test_settings
+        )
+
+    async def _empty_relay_db() -> Any:
+        async with session_factory() as s:
+            yield s
+
+    test_app.dependency_overrides.clear()
+    from app.db.redis import get_redis
+    from app.db.session import get_db
+
+    async def _override_redis() -> Redis:
+        return redis_client
+
+    test_app.dependency_overrides[get_db] = _empty_relay_db
+    test_app.dependency_overrides[get_redis] = _override_redis
+
+    try:
+        async with (
+            ASGIWebSocketSession(
+                test_app, f"/projects/{project.id}/ws", query_string=f"token={owner_token}"
+            ) as ws_owner,
+            ASGIWebSocketSession(
+                test_app, f"/projects/{project.id}/ws", query_string=f"token={viewer_token}"
+            ) as ws_viewer,
+        ):
+            # Uncommitted / rolled-back task creation must NOT publish to WS clients
+            async with session_factory() as rolled_back_db:
+                emit(
+                    rolled_back_db,
+                    "board.changed",
+                    {
+                        "project_id": str(project.id),
+                        "type": "task.created",
+                        "version": 1,
+                        "actor_id": str(owner.id),
+                        "data": {"title": "Rolled back task"},
+                    },
+                )
+                await rolled_back_db.flush()
+                await rolled_back_db.rollback()
+
+            handlers = build_outbox_handlers(test_settings)
+            processed = await relay_once(session_factory, redis=redis_client, handlers=handlers)
+            assert processed == 0
+            assert ws_owner.out_queue.empty()
+            assert ws_viewer.out_queue.empty()
+
+            # Committed task creation emits outbox -> relay -> Redis -> both WS clients
+            async with session_factory() as commit_db:
+                created = await create_task(
+                    commit_db,
+                    project_id=project.id,
+                    creator_id=owner.id,
+                    title="Live Kanban card",
+                    description=None,
+                    status=TaskStatus.TODO,
+                    priority=TaskPriority.MEDIUM,
+                    assignee_id=None,
+                    due_date=None,
+                )
+
+            processed = await relay_once(session_factory, redis=redis_client, handlers=handlers)
+            assert processed == 1
+
+            msg_owner = await ws_owner.receive_json()
+            msg_viewer = await ws_viewer.receive_json()
+            assert msg_owner["type"] == "task.created"
+            assert msg_owner["version"] == 1
+            assert msg_owner["data"]["id"] == str(created.id)
+            assert msg_owner["data"]["title"] == "Live Kanban card"
+            assert msg_viewer == msg_owner
+    finally:
+        async with session_factory() as cleanup_db:
+            await cleanup_db.execute(delete(OutboxEvent))
+            await cleanup_db.execute(
+                delete(ActivityLog).where(ActivityLog.project_id == project.id)
+            )
+            await cleanup_db.execute(delete(Task).where(Task.project_id == project.id))
+            await cleanup_db.execute(
+                delete(ProjectMember).where(ProjectMember.project_id == project.id)
+            )
+            await cleanup_db.execute(delete(Project).where(Project.id == project.id))
+            await cleanup_db.execute(
+                delete(User).where(
+                    User.email.in_(
+                        ["ws-owner@example.com", "ws-viewer@example.com", "ws-outsider@example.com"]
+                    )
+                )
+            )
+            await cleanup_db.commit()
+
+
+async def test_ws_drops_slow_consumer_without_blocking_fast_client(
+    test_app: FastAPI,
+    db_session: AsyncSession,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    project, _, owner_token, _, viewer_token, _, _ = await _setup_ws_project(
+        db_session, test_settings
+    )
+    bounded_manager = RealtimeManager(max_queue_size=2)
+    test_app.state.realtime = bounded_manager
+    slow_gate = asyncio.Event()
+
+    async with (
+        ASGIWebSocketSession(
+            test_app, f"/projects/{project.id}/ws", query_string=f"token={owner_token}"
+        ) as ws_fast,
+        ASGIWebSocketSession(
+            test_app,
+            f"/projects/{project.id}/ws",
+            query_string=f"token={viewer_token}",
+            send_gate=slow_gate,
+        ) as ws_slow,
+    ):
+        assert ws_fast.accepted and ws_slow.accepted
+        assert bounded_manager.connection_count(str(project.id)) == 2
+
+        # Send 5 events: slow client drains 1 stalled on send_gate, queues 2, overflows on #4.
+        for idx in range(5):
+            await redis_client.publish(
+                f"project:{project.id}",
+                bounded_manager.build_event("task.updated", {"seq": idx}, version=idx + 1),
+            )
+            await asyncio.sleep(0.02)
+
+        received_fast = [await ws_fast.receive_json() for _ in range(5)]
+        assert [m["data"]["seq"] for m in received_fast] == [0, 1, 2, 3, 4]
+
+        # Slow consumer was evicted cleanly
+        assert bounded_manager.connection_count(str(project.id)) == 1
+        slow_gate.set()
+        await bounded_manager.shutdown()
