@@ -44,7 +44,7 @@ Plus a recorded manual two-window check.
 `docs/notes/012-board.md`: optimistic update lifecycle; how stale socket events are ignored using `version`.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:
