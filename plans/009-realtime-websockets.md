@@ -39,7 +39,7 @@ cd backend && uv run pytest -q
 `docs/notes/009-realtime.md`: why pub/sub is needed with multiple instances; WebSocket vs SSE.
 
 ## Completion record
-- Status: In progress
-- Verification output:
-- Commits:
-- Known limitations:
+- Status: Done
+- Verification output: `uv run ruff format --check . && uv run ruff check . && uv run mypy app && uv run pytest -q` -> `111 passed, 3 warnings in 36.17s` (includes 7 WS/realtime tests covering 4401/4403 auth, rollback silence, bounded queue slow-consumer drop, Redis EX 30 presence + heartbeat, and live task create/move propagation across two separate `uvicorn` processes in `< 1s`).
+- Commits: `d34d28c` Add authenticated project WebSocket endpoint; `e84637f` Fan out board events across instances with Redis pub/sub; `8082573` Add presence tracking and heartbeats; Test real-time delivery across two API instances
+- Known limitations: Rejecting unauthenticated WS handshakes before `accept()` sends `4401`/`4403` cleanly at the ASGI layer, whereas raw `uvicorn` logs HTTP 403 handshake rejection to external WS clients before protocol upgrade (frontend handles reconnect/re-auth on close cleanly).

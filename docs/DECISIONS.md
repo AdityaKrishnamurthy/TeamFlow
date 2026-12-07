@@ -70,6 +70,11 @@
 - **Alternatives considered:** FastAPI `BackgroundTasks`; direct Redis/SMTP calls inside request handlers; adding an extra async SMTP library.
 - **Reason:** `BackgroundTasks` loses work on crash/restart and dual-writes risk phantom emails on rollback; `SKIP LOCKED` allows safe multi-worker scaling; stdlib `smtplib` keeps dependencies minimal while handling Mailpit cleanly.
 
+## 2026-12-07 — Pre-accept WS auth, one Redis Pub/Sub task per room, and bounded per-client queues
+- **Decision:** Validate JWT + `Action.PROJECT_VIEW` with a short-lived DB session closed *before* `websocket.accept()` (closing with `4401` / `4403` on failure), ref-count one Redis Pub/Sub subscription (`project:{id}`) per active room per instance, use bounded `asyncio.Queue(maxsize=64)` per connection dropping saturated slow consumers (`1008`), and track Redis presence via `EX 30` keys refreshed on 20 s heartbeats + `presence:conns` per-tab refcounting.
+- **Alternatives considered:** Holding `Depends(get_db)` open for the WebSocket lifetime; one Redis subscription per connection; unbounded outbound queues or in-process-only broadcast dicts.
+- **Reason:** Releasing the DB session pre-accept prevents connection pool starvation, shared room listeners cap Redis pub/sub sockets at O(active projects), bounded queues prevent slow clients from blocking rooms, and Redis Pub/Sub scales WebSocket fan-out horizontally across instances.
+
 
 
 

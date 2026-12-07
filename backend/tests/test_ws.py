@@ -1,11 +1,18 @@
 import asyncio
 import contextlib
 import json
+import os
+import socket
+import sys
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+import httpx
 import jwt
+import websockets
 from app.auth.passwords import hash_password
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
@@ -26,6 +33,8 @@ from httpx import AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 class ASGIWebSocketSession:
@@ -475,3 +484,171 @@ async def test_ws_presence_ttl_heartbeat_and_join_leave_broadcast(
         assert [u["user_id"] for u in after_resp.json()["users"]] == [str(owner.id)]
 
     await fast_hb_manager.shutdown()
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+async def _wait_for_health(url: str) -> None:
+    async with httpx.AsyncClient() as http:
+        async with asyncio.timeout(15.0):
+            while True:
+                try:
+                    resp = await http.get(f"{url}/health")
+                    if resp.status_code == 200:
+                        return
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.1)
+
+
+async def test_ws_real_time_delivery_across_two_uvicorn_instances(
+    postgres_url: str,
+    redis_url: str,
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    async with session_factory() as setup_db:
+        project, _, owner_token, _, viewer_token, _, _ = await _setup_ws_project(
+            setup_db, test_settings
+        )
+
+    port_a = _free_port()
+    port_b = _free_port()
+    base_a = f"http://127.0.0.1:{port_a}"
+    base_b = f"http://127.0.0.1:{port_b}"
+
+    child_env = os.environ.copy()
+    child_env.update(
+        {
+            "DATABASE_URL": postgres_url,
+            "REDIS_URL": redis_url,
+            "JWT_SECRET": test_settings.jwt_secret,
+            "COOKIE_SECURE": "false",
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+
+    proc_a = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port_a),
+        "--log-level",
+        "warning",
+        cwd=str(BACKEND_DIR),
+        env=child_env,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    proc_b = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port_b),
+        "--log-level",
+        "warning",
+        cwd=str(BACKEND_DIR),
+        env=child_env,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+
+    try:
+        await asyncio.gather(_wait_for_health(base_a), _wait_for_health(base_b))
+
+        ws_url_b = f"ws://127.0.0.1:{port_b}/projects/{project.id}/ws?token={viewer_token}"
+        async with (
+            websockets.connect(ws_url_b) as ws_b,
+            httpx.AsyncClient(base_url=base_a) as http_a,
+        ):
+            # Initial presence event from Instance B's connect arrives locally
+            initial_msg = json.loads(await asyncio.wait_for(ws_b.recv(), timeout=5.0))
+            assert initial_msg["type"] == "presence"
+
+            t0 = time.monotonic()
+            create_resp = await http_a.post(
+                f"/projects/{project.id}/tasks",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"title": "Cross-instance card", "priority": "high"},
+            )
+            assert create_resp.status_code == 201
+            task_id = create_resp.json()["id"]
+
+            handlers = build_outbox_handlers(test_settings)
+            relayed = await relay_once(session_factory, redis=redis_client, handlers=handlers)
+            assert relayed == 1
+
+            async with asyncio.timeout(1.0):
+                while True:
+                    event = json.loads(await ws_b.recv())
+                    if event.get("type") == "task.created":
+                        break
+            elapsed = time.monotonic() - t0
+            assert elapsed < 1.0
+            assert event["version"] == 1
+            assert event["data"]["id"] == task_id
+            assert event["data"]["title"] == "Cross-instance card"
+
+            # Verify move mutation on Instance A also propagates to Instance B within < 1s
+            t1 = time.monotonic()
+            move_resp = await http_a.post(
+                f"/projects/{project.id}/tasks/{task_id}/move",
+                headers={"Authorization": f"Bearer {owner_token}", "If-Match": '"1"'},
+                json={"status": "in_progress", "before_id": None, "after_id": None},
+            )
+            assert move_resp.status_code == 200
+            relayed_move = await relay_once(session_factory, redis=redis_client, handlers=handlers)
+            assert relayed_move == 1
+
+            async with asyncio.timeout(1.0):
+                while True:
+                    move_event = json.loads(await ws_b.recv())
+                    if move_event.get("type") == "task.moved":
+                        break
+            move_elapsed = time.monotonic() - t1
+            assert move_elapsed < 1.0
+            assert move_event["version"] == 2
+            assert move_event["data"]["status"] == "in_progress"
+    finally:
+        for proc in (proc_a, proc_b):
+            if proc.returncode is None:
+                proc.terminate()
+        for proc in (proc_a, proc_b):
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5.0)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+
+        async with session_factory() as cleanup_db:
+            await cleanup_db.execute(delete(OutboxEvent))
+            await cleanup_db.execute(
+                delete(ActivityLog).where(ActivityLog.project_id == project.id)
+            )
+            await cleanup_db.execute(delete(Task).where(Task.project_id == project.id))
+            await cleanup_db.execute(
+                delete(ProjectMember).where(ProjectMember.project_id == project.id)
+            )
+            await cleanup_db.execute(delete(Project).where(Project.id == project.id))
+            await cleanup_db.execute(
+                delete(User).where(
+                    User.email.in_(
+                        ["ws-owner@example.com", "ws-viewer@example.com", "ws-outsider@example.com"]
+                    )
+                )
+            )
+            await cleanup_db.commit()

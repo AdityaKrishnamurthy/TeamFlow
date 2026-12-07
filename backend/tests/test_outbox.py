@@ -352,10 +352,13 @@ async def test_email_and_board_changed_handlers_dispatch_properly(
             )
         assert processed == 3
         assert len(sent_messages) == 2
-        assert sent_messages[0][0] == "abhiram@example.com"
-        assert "Study &lt;Assistant&gt;" in sent_messages[0][3]
-        assert "secret123" in sent_messages[0][2]
-        assert sent_messages[1][1] == "[Study Assistant] Task assigned: Build outbox"
+        by_subject = {m[1]: m for m in sent_messages}
+        invite_msg = by_subject["You're invited to join Study <Assistant> on TeamFlow"]
+        assign_msg = by_subject["[Study Assistant] Task assigned: Build outbox"]
+        assert invite_msg[0] == "abhiram@example.com"
+        assert "Study &lt;Assistant&gt;" in invite_msg[3]
+        assert "secret123" in invite_msg[2]
+        assert assign_msg[0] == "abhiram@example.com"
 
         msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=2.0)
         assert msg is not None
