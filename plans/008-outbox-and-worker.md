@@ -43,7 +43,7 @@ cd backend && uv run pytest -q
 `docs/notes/008-outbox.md`: draw the dual-write problem; explain at-least-once delivery and why handlers must be idempotent.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:

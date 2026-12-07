@@ -9,6 +9,7 @@ from app.core.pagination import decode_cursor, encode_cursor
 from app.models.activity import ActivityLog
 from app.models.task import Comment
 from app.models.user import User
+from app.outbox import emit
 from app.schemas.comments import CommentResponse
 
 
@@ -46,6 +47,30 @@ async def create_comment(
             action="comment.created",
             meta={"task_id": str(task_id)},
         )
+    )
+    resp = _to_comment_response(comment, author.name)
+    emit(
+        db,
+        "comment.created",
+        {
+            "comment_id": str(comment.id),
+            "task_id": str(task_id),
+            "project_id": str(project_id),
+            "author_id": str(author.id),
+            "author_name": author.name,
+            "body": body[:200],
+        },
+    )
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "comment.created",
+            "version": None,
+            "actor_id": str(author.id),
+            "data": resp.model_dump(mode="json"),
+        },
     )
     await db.commit()
     await db.refresh(comment)
@@ -116,6 +141,18 @@ async def update_comment(
             meta={"task_id": str(comment.task_id)},
         )
     )
+    resp = _to_comment_response(comment, author_name)
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "comment.updated",
+            "version": None,
+            "actor_id": str(actor_id),
+            "data": resp.model_dump(mode="json"),
+        },
+    )
     await db.commit()
     await db.refresh(comment)
     return _to_comment_response(comment, author_name)
@@ -141,5 +178,16 @@ async def delete_comment(
             action="comment.deleted",
             meta={"task_id": str(task_id)},
         )
+    )
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "comment.deleted",
+            "version": None,
+            "actor_id": str(actor_id),
+            "data": {"id": str(comment_id), "task_id": str(task_id)},
+        },
     )
     await db.commit()

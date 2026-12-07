@@ -15,6 +15,7 @@ from app.models.enums import ProjectRole
 from app.models.invitation import Invitation
 from app.models.project import Project, ProjectMember
 from app.models.user import User
+from app.outbox import emit
 from app.permissions import can_assign_role
 from app.schemas.invitations import InvitationPreviewResponse, InvitationResponse
 from app.schemas.projects import ProjectResponse
@@ -105,6 +106,12 @@ async def create_invitation(
             error_type="https://teamflow.dev/problems/invitation-exists",
         ) from exc
 
+    inviter_name = (
+        await db.execute(select(User.name).where(User.id == inviter_membership.user_id))
+    ).scalar_one_or_none()
+    base = settings.frontend_url.rstrip("/")
+    full_accept_url = f"{base}/invite/{raw_token}"
+
     db.add(
         ActivityLog(
             project_id=project.id,
@@ -115,14 +122,23 @@ async def create_invitation(
             meta={"email": normalized_email, "role": role.value},
         )
     )
+    emit(
+        db,
+        "invitation.created",
+        {
+            "invitation_id": str(invitation.id),
+            "project_id": str(project.id),
+            "project_name": project.name,
+            "email": normalized_email,
+            "role": role.value,
+            "inviter_name": inviter_name or "A teammate",
+            "accept_url": full_accept_url,
+        },
+    )
     await db.commit()
     await db.refresh(invitation)
 
-    accept_url: str | None = None
-    if settings.environment == "development":
-        base = settings.frontend_url.rstrip("/")
-        accept_url = f"{base}/invite/{raw_token}"
-
+    accept_url: str | None = full_accept_url if settings.environment == "development" else None
     return _to_invitation_response(invitation, accept_url=accept_url)
 
 

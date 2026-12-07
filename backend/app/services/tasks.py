@@ -11,8 +11,10 @@ from app.core.errors import ProblemDetailError
 from app.core.pagination import decode_cursor, encode_cursor
 from app.models.activity import ActivityLog
 from app.models.enums import TaskPriority, TaskStatus
-from app.models.project import ProjectMember
+from app.models.project import Project, ProjectMember
 from app.models.task import Comment, Task
+from app.models.user import User
+from app.outbox import emit
 from app.schemas.tasks import TaskAssigneeSummary, TaskResponse
 from app.services.activity import serialize_diff_value
 
@@ -144,8 +146,44 @@ async def create_task(
             },
         )
     )
+    if assignee_id is not None:
+        assignee_row = (
+            await db.execute(select(User.email, User.name).where(User.id == assignee_id))
+        ).one_or_none()
+        proj_name = (
+            await db.execute(select(Project.name).where(Project.id == project_id))
+        ).scalar_one()
+        if assignee_row is not None:
+            emit(
+                db,
+                "task.assigned",
+                {
+                    "task_id": str(task.id),
+                    "project_id": str(project_id),
+                    "project_name": proj_name,
+                    "title": task.title,
+                    "assignee_id": str(assignee_id),
+                    "assignee_email": assignee_row[0],
+                    "assignee_name": assignee_row[1],
+                    "actor_id": str(creator_id),
+                },
+            )
+    await db.flush()
+    reloaded = await get_task_or_404(db, project_id=project_id, task_id=task.id)
+    hydrated_resp = (await hydrate_task_responses(db, [reloaded]))[0]
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "task.created",
+            "version": reloaded.version,
+            "actor_id": str(creator_id),
+            "data": hydrated_resp.model_dump(mode="json"),
+        },
+    )
     await db.commit()
-    return await get_task_or_404(db, project_id=project_id, task_id=task.id)
+    return reloaded
 
 
 async def hydrate_task_responses(
@@ -461,8 +499,47 @@ async def update_task_fields(
             meta=diff,
         )
     )
+    if (
+        "assignee_id" in fields_set
+        and updated.assignee_id is not None
+        and updated.assignee_id != old_snapshot["assignee_id"]
+    ):
+        assignee_row = (
+            await db.execute(select(User.email, User.name).where(User.id == updated.assignee_id))
+        ).one_or_none()
+        proj_name = (
+            await db.execute(select(Project.name).where(Project.id == project_id))
+        ).scalar_one()
+        if assignee_row is not None:
+            emit(
+                db,
+                "task.assigned",
+                {
+                    "task_id": str(updated.id),
+                    "project_id": str(project_id),
+                    "project_name": proj_name,
+                    "title": updated.title,
+                    "assignee_id": str(updated.assignee_id),
+                    "assignee_email": assignee_row[0],
+                    "assignee_name": assignee_row[1],
+                    "actor_id": str(actor_id),
+                },
+            )
+    reloaded = await get_task_or_404(db, project_id=project_id, task_id=updated.id)
+    hydrated_resp = (await hydrate_task_responses(db, [reloaded]))[0]
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "task.updated",
+            "version": reloaded.version,
+            "actor_id": str(actor_id),
+            "data": hydrated_resp.model_dump(mode="json"),
+        },
+    )
     await db.commit()
-    return await get_task_or_404(db, project_id=project_id, task_id=updated.id)
+    return reloaded
 
 
 async def move_task(
@@ -622,8 +699,20 @@ async def move_task(
             meta=move_meta,
         )
     )
-    await db.commit()
     reloaded = await get_task_or_404(db, project_id=project_id, task_id=updated.id)
+    hydrated_resp = (await hydrate_task_responses(db, [reloaded]))[0]
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "task.moved",
+            "version": reloaded.version,
+            "actor_id": str(actor_id) if actor_id else None,
+            "data": hydrated_resp.model_dump(mode="json"),
+        },
+    )
+    await db.commit()
     return reloaded, needs_renorm
 
 
@@ -637,6 +726,8 @@ async def delete_task(
     """Delete a task inside the given project and log the deletion."""
     task = await get_task_or_404(db, project_id=project_id, task_id=task_id)
     title = task.title
+    task_status = task.status.value
+    task_version = task.version
     await db.delete(task)
     db.add(
         ActivityLog(
@@ -647,6 +738,17 @@ async def delete_task(
             action="task.deleted",
             meta={"title": title},
         )
+    )
+    emit(
+        db,
+        "board.changed",
+        {
+            "project_id": str(project_id),
+            "type": "task.deleted",
+            "version": task_version,
+            "actor_id": str(actor_id),
+            "data": {"id": str(task_id), "project_id": str(project_id), "status": task_status},
+        },
     )
     await db.commit()
 
