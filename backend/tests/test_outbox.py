@@ -1,8 +1,15 @@
+from datetime import UTC, datetime, timedelta
+
 from app.core.config import Settings
+from app.db.session import create_session_factory
+from app.models.enums import OutboxStatus
 from app.models.outbox import OutboxEvent
+from app.outbox import emit
+from app.services.outbox_relay import relay_once
 from httpx import AsyncClient
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from redis.asyncio import Redis
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from tests.test_tasks import _setup_project_users
 
@@ -90,3 +97,62 @@ async def test_outbox_events_emitted_in_same_transaction_and_absent_on_rollback(
         await db_session.execute(select(func.count()).select_from(OutboxEvent))
     ).scalar_one()
     assert count_after == count_before
+
+
+async def test_relay_once_claims_due_events_and_is_idempotent(
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    created_ids = []
+    now = datetime.now(UTC)
+
+    try:
+        async with session_factory() as db:
+            due_evt = emit(db, "test.due", {"n": 1}, available_at=now - timedelta(seconds=1))
+            future_evt = emit(db, "test.due", {"n": 2}, available_at=now + timedelta(minutes=5))
+            await db.commit()
+            created_ids = [due_evt.id, future_evt.id]
+
+        calls: list[str] = []
+
+        async def handle_due(event: OutboxEvent, *, redis: Redis) -> None:
+            _ = redis
+            calls.append(str(event.id))
+
+        processed = await relay_once(
+            session_factory,
+            handlers={"test.due": handle_due},
+            redis=redis_client,
+            now_fn=lambda: now,
+        )
+        assert processed == 1
+        assert calls == [str(created_ids[0])]
+
+        async with session_factory() as db:
+            due_row = (
+                await db.execute(select(OutboxEvent).where(OutboxEvent.id == created_ids[0]))
+            ).scalar_one()
+            future_row = (
+                await db.execute(select(OutboxEvent).where(OutboxEvent.id == created_ids[1]))
+            ).scalar_one()
+            assert due_row.status == OutboxStatus.DONE
+            assert future_row.status == OutboxStatus.PENDING
+
+            # Simulate DB crash before marking done: reset status back to pending and relay again.
+            due_row.status = OutboxStatus.PENDING
+            await db.commit()
+
+        await relay_once(
+            session_factory,
+            handlers={"test.due": handle_due},
+            redis=redis_client,
+            now_fn=lambda: now,
+        )
+        # Handler was NOT executed a second time because Redis idempotency key existed.
+        assert calls == [str(created_ids[0])]
+    finally:
+        if created_ids:
+            async with session_factory() as cleanup:
+                await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(created_ids)))
+                await cleanup.commit()

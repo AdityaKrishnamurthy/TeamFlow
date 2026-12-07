@@ -9,6 +9,7 @@ from app.db.redis import get_redis
 from app.db.session import create_session_factory, get_db
 from app.main import create_app
 from app.models.enums import ProjectRole, TaskStatus
+from app.models.outbox import OutboxEvent
 from app.models.project import Project, ProjectMember
 from app.models.task import Task
 from app.models.user import User
@@ -299,6 +300,11 @@ async def test_concurrent_task_updates_produce_one_200_and_one_409(
     finally:
         async with session_factory() as cleanup_db:
             if project_id is not None:
+                await cleanup_db.execute(
+                    delete(OutboxEvent).where(
+                        OutboxEvent.payload["project_id"].astext == str(project_id)
+                    )
+                )
                 await cleanup_db.execute(delete(Project).where(Project.id == project_id))
             if owner_id is not None:
                 await cleanup_db.execute(delete(User).where(User.id == owner_id))

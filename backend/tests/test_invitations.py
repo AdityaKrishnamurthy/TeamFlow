@@ -10,6 +10,7 @@ from app.db.session import create_session_factory, get_db
 from app.main import create_app
 from app.models.enums import ProjectRole
 from app.models.invitation import Invitation
+from app.models.outbox import OutboxEvent
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.services.invitations import create_invitation, hash_invitation_token
@@ -364,6 +365,11 @@ async def test_concurrent_invitation_acceptance_creates_single_membership(
     finally:
         async with session_factory() as cleanup_db:
             if project_id is not None:
+                await cleanup_db.execute(
+                    delete(OutboxEvent).where(
+                        OutboxEvent.payload["project_id"].astext == str(project_id)
+                    )
+                )
                 await cleanup_db.execute(delete(Project).where(Project.id == project_id))
             if owner_id is not None:
                 await cleanup_db.execute(delete(User).where(User.id == owner_id))
