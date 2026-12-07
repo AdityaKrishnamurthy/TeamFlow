@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   DndContext,
   DragOverlay,
@@ -26,6 +26,7 @@ import { DroppableKanbanColumn } from "@/components/board/droppable-kanban-colum
 import { KanbanCardView } from "@/components/board/kanban-card";
 import { PresenceAvatars } from "@/components/board/presence-avatars";
 import { SortableKanbanCard } from "@/components/board/sortable-kanban-card";
+import { TaskDetailDrawer } from "@/components/board/task-detail-drawer";
 import { AppShell } from "@/components/layout/app-shell";
 import { ProjectRoleBadge } from "@/components/projects/project-role-badge";
 import { useAuth } from "@/components/providers/auth-context";
@@ -70,12 +71,30 @@ function resolveDropTarget(
 function ProjectBoardInner({ projectId }: { projectId: string }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
+  const selectedTaskId = searchParams.get("task");
   const [createOpen, setCreateOpen] = React.useState(false);
   const [createStatus, setCreateStatus] = React.useState<TaskStatus>("todo");
   const [activeTaskId, setActiveTaskId] = React.useState<string | null>(null);
   const [moveNotice, setMoveNotice] = React.useState<string | null>(null);
   const [referenceTimeMs] = React.useState<number>(() => Date.now());
+
+  const setSelectedTaskId = React.useCallback(
+    (nextTaskId: string | null) => {
+      const nextParams = new URLSearchParams(searchParams.toString());
+      if (nextTaskId) {
+        nextParams.set("task", nextTaskId);
+      } else {
+        nextParams.delete("task");
+      }
+      const qs = nextParams.toString();
+      router.replace(`${pathname}${qs ? `?${qs}` : ""}`, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
 
   const tasksQueryKey = React.useMemo(
     () => ["project", projectId, "tasks", { q: "", assignee_id: "", priority: "" }] as const,
@@ -366,9 +385,9 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
                     key={task.id}
                     task={task}
                     canEdit={canEdit}
-                    isSelected={false}
+                    isSelected={selectedTaskId === task.id}
                     referenceTimeMs={referenceTimeMs}
-                    onOpen={() => {}}
+                    onOpen={(tid) => setSelectedTaskId(tid)}
                   />
                 ))}
               </DroppableKanbanColumn>
@@ -395,6 +414,15 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
         open={createOpen}
         initialStatus={createStatus}
         onOpenChange={setCreateOpen}
+      />
+
+      <TaskDetailDrawer
+        projectId={project.id}
+        taskId={selectedTaskId}
+        projectRole={project.role}
+        members={membersQuery.data ?? []}
+        initialTask={tasks.find((t) => t.id === selectedTaskId)}
+        onClose={() => setSelectedTaskId(null)}
       />
     </div>
   );
