@@ -80,6 +80,11 @@
 - **Alternatives considered:** Starlette `BaseHTTPMiddleware`; `slowapi` wrapper library; naive Redis `INCR` fixed windows; logging full URL paths in Prometheus labels.
 - **Reason:** Pure ASGI middleware avoids `BaseHTTPMiddleware` streaming/contextvars pitfalls and lets chunked `413` abort cleanly before route parsing; Lua token buckets allow bursts smoothly without fixed-window boundary spikes; route templates prevent metric cardinality blowup.
 
+## 2026-12-07 — In-memory JWT closure, single-flight `/auth/refresh`, and build-time OpenAPI codegen
+- **Decision:** Keep the access token in a closure inside `createApiClient` paired with a single shared `refreshPromise` on concurrent `401`s, attach per-attempt `Idempotency-Key` headers on create calls, use React 19 `useSyncExternalStore` for theme sync, and generate `src/lib/api/schema.d.ts` directly from `backend/scripts/export_openapi.py` via `openapi-typescript`.
+- **Alternatives considered:** Storing JWTs in `localStorage`; independent refresh calls per failing query; manually duplicated TypeScript interfaces.
+- **Reason:** In-memory storage mitigates XSS token theft; single-flight refresh prevents refresh-token-rotation reuse false positives across parallel queries; build-time codegen keeps frontend types locked to FastAPI schemas without requiring a live backend container.
+
 
 
 

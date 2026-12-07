@@ -39,7 +39,7 @@ cd frontend && npm run gen:api && npm run lint && npx tsc --noEmit && npm run bu
 `docs/notes/011-frontend-auth.md`: where tokens live and why; how a shared refresh promise avoids a thundering herd.
 
 ## Completion record
-- Status: In progress
-- Verification output:
-- Commits:
-- Known limitations:
+- Status: Done
+- Verification output: `npm run gen:api` generated `src/lib/api/schema.d.ts` in 74.8ms; `npm run typecheck && npm run lint && npm run build` passed with 0 errors and 0 warnings, compiling `/`, `/_not-found`, `/login`, `/register`, `/projects`, `/projects/[id]/settings`, `/invite/[token]`, `/settings/profile` in 11s.
+- Commits: `1af43e3` Generate typed API client from FastAPI OpenAPI schema; `c48bf65` Add auth context with single-flight refresh and login pages; `48c4036` Add projects list and create project modal; Add project settings, member role management and invite flow
+- Known limitations: End-to-end browser flows against the live API/Compose stack will be exercised in Plan 013; single-flight refresh unit test with mocked fetch will be added in Plan 013 Vitest suite.
