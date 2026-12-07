@@ -1,3 +1,6 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from pydantic import BaseModel
 
@@ -5,6 +8,7 @@ from app.auth.router import router as auth_router
 from app.auth.router import users_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
+from app.db.redis import create_redis_client
 
 
 class HealthResponse(BaseModel):
@@ -17,9 +21,20 @@ class HealthResponse(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        redis_client = create_redis_client(resolved_settings.redis_url)
+        app.state.redis = redis_client
+        try:
+            yield
+        finally:
+            await redis_client.aclose()
+
     application = FastAPI(
         title=resolved_settings.app_name,
         version=resolved_settings.app_version,
+        lifespan=lifespan,
     )
     application.state.settings = resolved_settings
     register_exception_handlers(application)

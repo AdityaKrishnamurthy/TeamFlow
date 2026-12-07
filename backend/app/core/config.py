@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
     cookie_secure: bool = True
+    login_fail_limit: int = 5
+    login_fail_window_seconds: int = 300
 
     smtp_host: str = "localhost"
     smtp_port: int = 1025

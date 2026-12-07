@@ -47,3 +47,7 @@ strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "."
 packages = ["app"]
+
+[tool.coverage.run]
+source = ["app"]
+concurrency = ["greenlet", "thread"]

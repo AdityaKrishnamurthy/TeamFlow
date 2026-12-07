@@ -1,9 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, Response, status
+from fastapi import APIRouter, Cookie, Depends, Request, Response, status
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_app_settings, get_current_user
+from app.auth.rate_limit import (
+    clear_failed_logins,
+    ensure_login_allowed,
+    get_client_ip,
+    record_failed_login,
+)
 from app.auth.schemas import (
     AuthResponse,
     ChangePasswordRequest,
@@ -22,6 +29,8 @@ from app.auth.service import (
     update_user_profile,
 )
 from app.core.config import Settings
+from app.core.errors import ProblemDetailError
+from app.db.redis import get_redis
 from app.db.session import get_db
 from app.models.user import User
 
@@ -69,12 +78,23 @@ async def register(
 @router.post("/login", response_model=AuthResponse)
 async def login(
     body: LoginRequest,
+    request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Redis, Depends(get_redis)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> AuthResponse:
     """Authenticate a user and issue an access JWT and refresh cookie."""
-    user = await authenticate_user(db, email=body.email, password=body.password)
+    client_ip = get_client_ip(request)
+    await ensure_login_allowed(redis, ip=client_ip, email=body.email, settings=settings)
+
+    try:
+        user = await authenticate_user(db, email=body.email, password=body.password)
+    except ProblemDetailError:
+        await record_failed_login(redis, ip=client_ip, email=body.email, settings=settings)
+        raise
+
+    await clear_failed_logins(redis, ip=client_ip, email=body.email)
     access_token, expires_in, raw_refresh, _ = await issue_token_pair(
         db,
         user=user,

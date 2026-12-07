@@ -46,7 +46,15 @@ cd backend && uv run pytest -q --cov=app/auth --cov-report=term-missing && uv ru
 `docs/notes/003-auth.md`: sequence diagram of login → refresh → reuse detected; why refresh tokens are hashed, why cookies are httpOnly, why access tokens are short-lived.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Verification output:
+  - `uv run pytest -q --cov=app/auth --cov-report=term-missing`: `21 passed in 7.55s`, `app/auth` total coverage **97%** (`passwords.py` 100%, `router.py` 100%, `rate_limit.py` 97%, `dependencies.py` 95%, `schemas.py` 95%, `service.py` 95%, `tokens.py` 95%).
+  - `uv run ruff check .`: `No issues found`.
+  - `uv run mypy app`: `No issues found`.
 - Commits:
-- Known limitations:
+  - `51bfd8a` Hash passwords with Argon2id
+  - `9012850` Add registration and login with JWT access tokens
+  - `db5eb38` Add refresh token rotation with reuse detection
+  - `bafbfc7` Add logout, profile and password change
+  - `Limit repeated failed logins` (final step)
+- Known limitations: None. General per-endpoint rate limiting is deferred to Plan 010.

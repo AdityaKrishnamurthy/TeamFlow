@@ -35,3 +35,14 @@
 - **Alternatives considered:** SQLite in-memory tests, or truncating all tables after every test.
 - **Reason:** SQLite diverges from Postgres (`JSONB`, partial indexes, `tsvector`, `SKIP LOCKED`), while per-test rollback avoids the overhead of recreating or truncating tables between tests.
 
+## 2026-12-07 — Argon2id password hashing and rotating SHA-256 refresh tokens in httpOnly cookies
+- **Decision:** Hash passwords with Argon2id (offloaded via `asyncio.to_thread`), issue 15-minute HS256 JWT access tokens in JSON responses, and store SHA-256 hashes of 256-bit refresh tokens with `family_id` rotation and reuse revocation in `HttpOnly`, `Secure`, `SameSite=Lax` cookies scoped to `/auth`.
+- **Alternatives considered:** Long-lived JWTs without refresh tokens, storing refresh tokens in `localStorage`, or plain single-row refresh token deletion without `family_id`.
+- **Reason:** Short-lived JWTs bound exposure without adding per-request DB state; `HttpOnly` cookies block XSS token theft; `family_id` rotation detects replay of stolen refresh tokens and revokes the entire session family.
+
+## 2026-12-07 — Failed-login throttling keyed by IP + email hash in Redis
+- **Decision:** Limit failed logins to 5 attempts per 300-second fixed window per `(client_ip, sha256(email)[:16])` in Redis, returning `429` with `Retry-After` and clearing the counter on successful login.
+- **Alternatives considered:** Blocking solely by email (allows account-lockout DoS) or solely by IP (blocks shared NAT users).
+- **Reason:** Scoping by IP + email stops targeted brute-force attacks from an origin without locking out legitimate users on other networks, and hashing the email keeps PII out of Redis keys.
+
+

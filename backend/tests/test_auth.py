@@ -371,3 +371,57 @@ async def test_profile_and_password_change_revokes_all_refresh_families(
         json={"email": "profile@example.com", "password": "brand-new-password-456"},
     )
     assert new_login.status_code == 200
+
+
+async def test_failed_login_rate_limiting_per_ip_and_email(
+    client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    await client.post(
+        "/auth/register",
+        json={
+            "name": "Locked Target",
+            "email": "target@example.com",
+            "password": "target-password-123",
+        },
+    )
+    await client.post(
+        "/auth/register",
+        json={
+            "name": "Other User",
+            "email": "other@example.com",
+            "password": "other-password-123",
+        },
+    )
+
+    for _ in range(test_settings.login_fail_limit):
+        resp = await client.post(
+            "/auth/login",
+            json={"email": "target@example.com", "password": "wrong-password"},
+            headers={"X-Forwarded-For": "203.0.113.10"},
+        )
+        assert resp.status_code == 401
+
+    blocked = await client.post(
+        "/auth/login",
+        json={"email": "target@example.com", "password": "target-password-123"},
+        headers={"X-Forwarded-For": "203.0.113.10"},
+    )
+    assert blocked.status_code == 429
+    assert blocked.headers["content-type"].startswith("application/problem+json")
+    assert int(blocked.headers["retry-after"]) >= 1
+
+    # Different email from the same IP or same email from a different IP is not blocked.
+    other_email = await client.post(
+        "/auth/login",
+        json={"email": "other@example.com", "password": "other-password-123"},
+        headers={"X-Forwarded-For": "203.0.113.10"},
+    )
+    assert other_email.status_code == 200
+
+    other_ip = await client.post(
+        "/auth/login",
+        json={"email": "target@example.com", "password": "target-password-123"},
+        headers={"X-Forwarded-For": "203.0.113.99"},
+    )
+    assert other_ip.status_code == 200
