@@ -39,7 +39,7 @@ cd ../frontend && npm test && npx playwright test
 `docs/notes/013-testing.md`: what each test layer catches; how the e2e test uses two browser contexts.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Coverage and Lighthouse scores:
 - Commits:
 - Known limitations:

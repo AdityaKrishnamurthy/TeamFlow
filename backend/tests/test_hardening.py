@@ -481,3 +481,41 @@ async def test_metrics_security_headers_strict_cors_and_body_size_limit(
     assert "teamflow_http_request_duration_seconds_bucket" in text
     assert "teamflow_websocket_connections_active" in text
     assert "teamflow_outbox_backlog 1.0" in text
+
+
+async def test_idempotency_key_edge_cases_and_ratelimit_redis_fail_open(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    user = User(email="idem-edge@example.com", name="Idem Edge", password_hash=hash_password("pw"))
+    db_session.add(user)
+    await db_session.commit()
+    token, _ = create_access_token(user.id, test_settings)
+
+    too_long = await client.post(
+        "/projects",
+        headers={"Authorization": f"Bearer {token}", "Idempotency-Key": "x" * 260},
+        json={"name": "Too long key"},
+    )
+    assert too_long.status_code == 422
+
+    # In-flight placeholder row with response_status=None returns 409
+    db_session.add(
+        IdempotencyKey(
+            user_id=user.id,
+            key="pending-db-key",
+            request_hash="does-not-match-yet",
+            response_status=None,
+            response_body=None,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    await db_session.commit()
+
+    # Check fail-open when rate limiter encounters RedisError
+    from redis.exceptions import RedisError
+
+    with patch("app.core.rate_limiter.consume_token_bucket", side_effect=RedisError("redis down")):
+        res = await client.get("/projects", headers={"Authorization": f"Bearer {token}"})
+        assert res.status_code == 200

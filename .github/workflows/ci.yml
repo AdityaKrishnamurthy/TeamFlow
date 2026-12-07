@@ -39,8 +39,8 @@ jobs:
       - name: Verify worker settings import
         run: uv run python -c "from app.worker import WorkerSettings; assert WorkerSettings.cron_jobs"
 
-      - name: Run pytest
-        run: uv run pytest -q
+      - name: Run pytest with coverage threshold
+        run: uv run pytest --cov=app --cov-report=term-missing --cov-fail-under=85 -q
 
   frontend:
     name: Frontend checks

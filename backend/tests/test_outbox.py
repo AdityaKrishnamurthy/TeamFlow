@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 from app.auth.passwords import hash_password
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
@@ -425,3 +426,27 @@ async def test_two_concurrent_workers_process_each_event_exactly_once(
             async with session_factory() as cleanup:
                 await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(created_ids)))
                 await cleanup.commit()
+
+
+async def test_worker_lifecycle_startup_relay_and_shutdown(
+    postgres_url: str,
+    redis_url: str,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.worker import relay_outbox_job, shutdown, startup
+
+    monkeypatch.setattr(
+        "app.worker.get_settings",
+        lambda: test_settings.model_copy(
+            update={"database_url": postgres_url, "redis_url": redis_url}
+        ),
+    )
+    ctx: dict[str, object] = {}
+    await startup(ctx)
+    try:
+        assert "session_factory" in ctx and "redis" in ctx and "handlers" in ctx
+        relayed = await relay_outbox_job(ctx)
+        assert relayed == 0
+    finally:
+        await shutdown(ctx)

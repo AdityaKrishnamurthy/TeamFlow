@@ -593,3 +593,112 @@ async def test_keyset_pagination_filters_and_constant_sql_query_count(
         event.remove(db_engine.sync_engine, "before_cursor_execute", count_queries)
 
     assert sql_counts[0] == sql_counts[1] == 5
+
+
+async def test_task_filters_sort_invalid_assignee_and_delete(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    project_id, users = await _setup_project_users(
+        client, db_session, test_settings, prefix="taskgap"
+    )
+    owner_user, owner_token = users["owner"]
+    member_user, member_token = users["member"]
+    outsider_user, _ = users["outsider"]
+
+    # Invalid non-member assignee -> 422
+    bad_assign = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={"title": "Invalid assignee card", "assignee_id": str(outsider_user.id)},
+    )
+    assert bad_assign.status_code == 422
+
+    # Create multiple tasks across status/priority/assignee for filter & created_at sort pagination
+    t1 = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={
+            "title": "Urgent in progress",
+            "status": "in_progress",
+            "priority": "urgent",
+            "assignee_id": str(member_user.id),
+        },
+    )
+    assert t1.status_code == 201
+    t1_id = t1.json()["id"]
+
+    t2 = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={
+            "title": "Second urgent in progress",
+            "status": "in_progress",
+            "priority": "urgent",
+            "assignee_id": str(member_user.id),
+        },
+    )
+    assert t2.status_code == 201
+
+    t3 = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={
+            "title": "Done low task",
+            "status": "done",
+            "priority": "low",
+            "assignee_id": str(owner_user.id),
+        },
+    )
+    assert t3.status_code == 201
+
+    filtered_p1 = await client.get(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        params={
+            "status": "in_progress",
+            "priority": "urgent",
+            "assignee_id": str(member_user.id),
+            "sort": "created_at",
+            "limit": 1,
+        },
+    )
+    assert filtered_p1.status_code == 200
+    assert len(filtered_p1.json()["items"]) == 1
+    next_cursor = filtered_p1.json()["next_cursor"]
+    assert next_cursor is not None
+
+    filtered_p2 = await client.get(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        params={
+            "status": "in_progress",
+            "priority": "urgent",
+            "assignee_id": str(member_user.id),
+            "sort": "created_at",
+            "limit": 1,
+            "cursor": next_cursor,
+        },
+    )
+    assert filtered_p2.status_code == 200
+    assert len(filtered_p2.json()["items"]) == 1
+    assert filtered_p2.json()["items"][0]["id"] != filtered_p1.json()["items"][0]["id"]
+
+    # Member cannot delete (403); Owner can delete (204)
+    forbidden_del = await client.delete(
+        f"/projects/{project_id}/tasks/{t1_id}",
+        headers={"Authorization": f"Bearer {member_token}"},
+    )
+    assert forbidden_del.status_code == 403
+
+    deleted = await client.delete(
+        f"/projects/{project_id}/tasks/{t1_id}",
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert deleted.status_code == 204
+    missing = await client.get(
+        f"/projects/{project_id}/tasks/{t1_id}",
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert missing.status_code == 404
