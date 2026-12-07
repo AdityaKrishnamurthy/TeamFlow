@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 
 import { apiClient, getWebSocketUrl } from "@/lib/api/client";
 import { api } from "@/lib/api/endpoints";
@@ -9,6 +9,7 @@ import type { PresenceUser, Task, TaskPage } from "@/lib/api/types";
 import {
   applyRealtimePresenceEvent,
   applyRealtimeTaskEvent,
+  mapTaskPagesCache,
   type BoardRealtimeEvent,
 } from "@/lib/board/board-state";
 
@@ -94,15 +95,9 @@ export function useProjectRealtime({
           parsed.type === "task.moved" ||
           parsed.type === "task.deleted"
         ) {
-          queryClient.setQueriesData<TaskPage>(
+          queryClient.setQueriesData<InfiniteData<TaskPage>>(
             { queryKey: ["project", projectId, "tasks"] },
-            (old) => {
-              if (!old) return old;
-              return {
-                ...old,
-                items: applyRealtimeTaskEvent(old.items, parsed),
-              };
-            },
+            (old) => mapTaskPagesCache(old, (items) => applyRealtimeTaskEvent(items, parsed)),
           );
 
           const taskData = parsed.data as { id?: string } | undefined;

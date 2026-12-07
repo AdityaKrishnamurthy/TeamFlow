@@ -85,6 +85,11 @@
 - **Alternatives considered:** Storing JWTs in `localStorage`; independent refresh calls per failing query; manually duplicated TypeScript interfaces.
 - **Reason:** In-memory storage mitigates XSS token theft; single-flight refresh prevents refresh-token-rotation reuse false positives across parallel queries; build-time codegen keeps frontend types locked to FastAPI schemas without requiring a live backend container.
 
+## 2026-12-07 — Pure board reconciliation, monotonic version WS dedupe, and separate keyboard drag handle
+- **Decision:** Keep fractional position sorting (`compareDecimalPosition`), optimistic move neighbor calculation, and WS event deduplication (`event.version <= existing.version`) as pure functions in `lib/board/board-state.ts`, wire URL-synced filters (`?q=&assignee=&priority=&task=`) with `useInfiniteQuery` cursor pagination, separate pointer card drag (6 px threshold) from the keyboard drag grip button, and remount `<TaskEditForm>` by `(task.id, task.version)` while preserving drafts during 409 conflict banners.
+- **Alternatives considered:** Inline React state mutation on board events; numeric float `position` comparisons; overwriting form inputs on 409; storing task search filters solely in component state.
+- **Reason:** Pure state functions are straightforward to unit-test in Vitest; monotonic version gating prevents own-echo flicker cleanly across single and multi-tab sessions; URL query state makes filtered boards and task email deep links bookmarkable.
+
 
 
 

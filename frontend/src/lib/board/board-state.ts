@@ -1,4 +1,5 @@
-import type { PresenceUser, Task, TaskPriority, TaskStatus } from "@/lib/api/types";
+import type { InfiniteData } from "@tanstack/react-query";
+import type { PresenceUser, Task, TaskPage, TaskPriority, TaskStatus } from "@/lib/api/types";
 
 export const COLUMN_ORDER: readonly TaskStatus[] = [
   "todo",
@@ -269,3 +270,31 @@ export function applyRealtimePresenceEvent(
   }
   return current;
 }
+
+export function flattenUniqueTasks(pages: TaskPage[] | undefined): Task[] {
+  if (!pages || pages.length === 0) return [];
+  const seen = new Set<string>();
+  const merged: Task[] = [];
+  for (const page of pages) {
+    for (const item of page.items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+  }
+  return merged;
+}
+
+export function mapTaskPagesCache(
+  old: InfiniteData<TaskPage> | undefined,
+  transform: (flatTasks: Task[]) => Task[],
+): InfiniteData<TaskPage> | undefined {
+  if (!old || old.pages.length === 0) return old;
+  const updatedFlat = transform(flattenUniqueTasks(old.pages));
+  const pages = old.pages.map((page, index) =>
+    index === 0 ? { ...page, items: updatedFlat } : { ...page, items: [] },
+  );
+  return { ...old, pages };
+}
+
