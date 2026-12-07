@@ -42,7 +42,7 @@ cd backend && uv run pytest -q && uv run mypy app
 `docs/notes/006-locking.md`: draw the lost-update problem and how the `version` check prevents it; why audit rows share the transaction.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:

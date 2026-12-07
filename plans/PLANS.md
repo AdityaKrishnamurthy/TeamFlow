@@ -9,7 +9,7 @@ Run plans in order. One plan at a time. Update status and the plan's completion 
 | 003 | Authentication: Argon2, JWT, rotating refresh tokens | Done | 002 | 2 days |
 | 004 | Projects, memberships and the permission layer (RBAC) | Done | 003 | 1–2 days |
 | 005 | Invitations | Done | 004 | 1 day |
-| 006 | Tasks, comments, optimistic locking, activity log | Ready | 004 | 2 days |
+| 006 | Tasks, comments, optimistic locking, activity log | In progress | 004 | 2 days |
 | 007 | Search, filtering, cursor pagination, query performance | Ready | 006 | 1–2 days |
 | 008 | Transactional outbox and background worker | Ready | 005, 006 | 2 days |
 | 009 | Real-time board updates (WebSockets + Redis pub/sub) | Ready | 008 | 1–2 days |
