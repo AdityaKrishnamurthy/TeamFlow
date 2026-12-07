@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://teamflow:teamflow@localhost:5432/teamflow"
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = "dev-only-secret-change-me-before-production"
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
+    cookie_secure: bool = True
 
     smtp_host: str = "localhost"
     smtp_port: int = 1025

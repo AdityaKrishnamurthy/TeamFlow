@@ -5,7 +5,11 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from app.db.session import create_engine
+from app.core.config import Settings
+from app.db.session import create_engine, get_db
+from app.main import create_app
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from testcontainers.community.postgres import PostgresContainer
 
@@ -57,3 +61,35 @@ async def db_session(db_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, Non
         finally:
             await session.close()
             await transaction.rollback()
+
+
+@pytest.fixture
+def test_settings(postgres_url: str) -> Settings:
+    """Provide deterministic test settings."""
+    return Settings(
+        database_url=postgres_url,
+        jwt_secret="test-jwt-secret-key-at-least-32-bytes",
+        access_token_expire_minutes=15,
+        refresh_token_expire_days=7,
+        cookie_secure=True,
+    )
+
+
+@pytest.fixture
+def test_app(db_session: AsyncSession, test_settings: Settings) -> FastAPI:
+    """Create a FastAPI app instance wired to the rolled-back test DB session."""
+    app = create_app(test_settings)
+
+    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    return app
+
+
+@pytest.fixture
+async def client(test_app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
+    """Async HTTP client over HTTPS so Secure cookies are stored and replayed."""
+    transport = ASGITransport(app=test_app)
+    async with AsyncClient(transport=transport, base_url="https://test") as async_client:
+        yield async_client
