@@ -48,7 +48,18 @@ cd ../frontend && npm run lint && npx tsc --noEmit && npm run build
 `docs/notes/001-setup.md`: why uv, why an app factory, what CI does, what Compose health checks are.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Verification output:
+  - `docker compose ps`: `teamflow-mailpit-1` (healthy), `teamflow-postgres-1` (healthy), `teamflow-redis-1` (healthy).
+  - `cd backend && uv run pytest -q`: `1 passed in 0.27s`.
+  - `uv run ruff check .`: `All checks passed!`.
+  - `uv run mypy app`: `Success: no issues found in 4 source files`.
+  - Live `/health` check via uvicorn (`127.0.0.1:8000/health`): `HTTP 200: {"status":"ok","version":"0.1.0"}`.
+  - `cd frontend && npm run lint && npx tsc --noEmit && npm run build`: ESLint clean, `tsc --noEmit` clean, Next.js 16.5.0 production build succeeded (`/` and `/_not_found`).
 - Commits:
-- Known limitations:
+  - `9a0c2c8` Set up FastAPI backend with health endpoint
+  - `4325987` Add Docker Compose for Postgres, Redis and Mailpit
+  - `e4535c6` Set up Next.js frontend with Tailwind and shadcn/ui
+  - `5ddd143` Add CI for backend and frontend checks
+  - `Record initial stack decisions` (final step)
+- Known limitations: GitHub remote is not configured yet (`git remote -v` empty), so `.github/workflows/ci.yml` has not run on GitHub Actions yet.

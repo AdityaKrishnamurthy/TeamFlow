@@ -1,0 +1,26 @@
+# Architecture and Engineering Decisions — TeamFlow
+
+## 2026-12-07 — Monorepo layout with separate backend and frontend toolchains
+- **Decision:** Keep `backend/` (Python 3.12 + `uv`) and `frontend/` (Next.js App Router + `npm`) in a single repository with root-level `docker-compose.yml` and `.github/workflows/ci.yml`.
+- **Alternatives considered:** Separate repositories for API and UI; Turborepo/pnpm workspace wrapping Python via custom scripts.
+- **Reason:** A single repository keeps database migrations, OpenAPI schema types, and end-to-end tests synchronized in atomic commits, while keeping each language's native toolchain (`uv` and `npm`) simple and standard.
+
+## 2026-12-07 — Use `uv` for Python dependency and environment management
+- **Decision:** Manage Python 3.12, `pyproject.toml`, `uv.lock`, and `.venv` with `uv`.
+- **Alternatives considered:** `pip` + `requirements.txt`, `poetry`.
+- **Reason:** `uv` pins Python 3.12 deterministically via `.python-version`, resolves and installs packages orders of magnitude faster than `pip`/`poetry`, and keeps lockfile reproducibility (`uv sync --frozen`) in CI.
+
+## 2026-12-07 — FastAPI application factory (`create_app`) with `pydantic-settings`
+- **Decision:** Expose `create_app(settings: Settings | None = None) -> FastAPI` in `app/main.py` alongside a default `app` instance, reading configuration via `pydantic-settings`.
+- **Alternatives considered:** Constructing a single module-level `FastAPI()` singleton that reads `os.environ` directly.
+- **Reason:** Injecting `Settings` into `create_app()` allows tests to construct isolated app instances with custom test configs without mutating global environment variables, while `pydantic-settings` validates required configuration at startup.
+
+## 2026-12-07 — Local service stack in Docker Compose with health checks
+- **Decision:** Run PostgreSQL 16, Redis 7, and Mailpit (`axllent/mailpit`) in `docker-compose.yml` with named volumes and explicit `healthcheck` probes.
+- **Alternatives considered:** Installing Postgres/Redis natively on the host OS or omitting health checks.
+- **Reason:** Containers ensure parity with CI and production versions (Postgres 16, Redis 7), named volumes persist local dev data across restarts, and health checks ensure dependent commands wait until services actually accept connections rather than merely starting their processes.
+
+## 2026-12-07 — Next.js App Router with Tailwind CSS and shadcn/ui (Base UI)
+- **Decision:** Scaffold `frontend/` with Next.js App Router, strict TypeScript, Tailwind CSS v4, and shadcn/ui (`base-nova` preset).
+- **Alternatives considered:** Vite + React Router, or hand-rolled CSS components.
+- **Reason:** App Router integrates routing, server/client boundaries, and production builds cleanly, while shadcn/ui copies accessible primitives into `src/components/ui` for full control over styling and React 19 compatibility.
