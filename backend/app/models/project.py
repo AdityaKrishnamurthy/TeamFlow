@@ -33,6 +33,7 @@ class Project(TimestampMixin, Base):
     memberships: Mapped[list["ProjectMember"]] = relationship(
         back_populates="project",
         cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 

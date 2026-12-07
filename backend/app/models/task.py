@@ -74,6 +74,7 @@ class Task(TimestampMixin, Base):
     comments: Mapped[list["Comment"]] = relationship(
         back_populates="task",
         cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
