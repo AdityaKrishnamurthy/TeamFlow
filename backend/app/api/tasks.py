@@ -88,6 +88,7 @@ async def update_task_endpoint(
         db,
         project_id=ctx.project.id,
         task_id=task_id,
+        actor_id=ctx.user.id,
         expected_version=expected_version,
         title=body.title,
         description=body.description,
@@ -108,7 +109,7 @@ async def delete_task_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Delete a task (admin or owner only)."""
-    await delete_task(db, project_id=ctx.project.id, task_id=task_id)
+    await delete_task(db, project_id=ctx.project.id, task_id=task_id, actor_id=ctx.user.id)
 
 
 @router.post("/{task_id}/move", response_model=TaskResponse)
@@ -126,6 +127,7 @@ async def move_task_endpoint(
         db,
         project_id=ctx.project.id,
         task_id=task_id,
+        actor_id=ctx.user.id,
         expected_version=expected_version,
         target_status=body.status,
         prev_task_id=body.prev_task_id,

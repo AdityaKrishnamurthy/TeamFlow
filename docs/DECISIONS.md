@@ -55,6 +55,12 @@
 - **Alternatives considered:** Storing plaintext tokens; handling double-accept solely in Python memory; leaving revoked rows with `accepted_at IS NULL`.
 - **Reason:** Hashing protects leaked DB snapshots, `FOR UPDATE` + composite PK prevents concurrent double-accept races, and deleting revoked invites keeps the `WHERE accepted_at IS NULL` partial unique index clean for re-invites.
 
+## 2026-12-07 — Optimistic concurrency with `ETag`/`If-Match` and fractional board positions
+- **Decision:** Return `ETag: "<version>"` on task endpoints, require `If-Match` on `PATCH` and `/move` (`428` if missing, `409` with `current` task on version mismatch via conditional `UPDATE ... WHERE version = :v`), and compute `Decimal` midpoints with column-locked renormalization when gaps fall to `<= 1e-6`.
+- **Alternatives considered:** Last-write-wins overwrites; integer positions shifted on every move.
+- **Reason:** Conditional `UPDATE` prevents lost updates without holding cross-request DB locks, and fractional positioning keeps normal drags to a single-row update while bounding decimal growth.
+
+
 
 
 

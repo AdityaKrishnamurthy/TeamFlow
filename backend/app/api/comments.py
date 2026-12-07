@@ -28,6 +28,7 @@ async def create_comment_endpoint(
     """Add a comment to a task."""
     return await create_comment(
         db,
+        project_id=ctx.project.id,
         task_id=ctx.task.id,
         author=ctx.user,
         body=body.body,
@@ -52,6 +53,8 @@ async def update_comment_endpoint(
     """Edit the caller's own comment."""
     return await update_comment(
         db,
+        project_id=ctx.project.id,
+        actor_id=ctx.user.id,
         comment=ctx.comment,
         author_name=ctx.user.name,
         body=body.body,
@@ -64,4 +67,9 @@ async def delete_comment_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Delete own comment (member+) or any comment (admin/owner)."""
-    await delete_comment(db, comment=ctx.comment)
+    await delete_comment(
+        db,
+        project_id=ctx.project.id,
+        actor_id=ctx.user.id,
+        comment=ctx.comment,
+    )

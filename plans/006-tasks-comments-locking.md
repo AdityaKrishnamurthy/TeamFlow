@@ -42,7 +42,14 @@ cd backend && uv run pytest -q && uv run mypy app
 `docs/notes/006-locking.md`: draw the lost-update problem and how the `version` check prevents it; why audit rows share the transaction.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Verification output:
+  - `uv run pytest -q`: `94 passed in 19.83s` (task CRUD, assignee 422 validation, ETag + If-Match 428/400/409 + concurrent `asyncio.gather` conflict, fractional move + 1,000 consecutive gap-splits with renormalization, comment author/admin permissions, newest-first activity feed with compact diffs, atomicity guarantee that failed updates write 0 activity rows, viewer role matrix checks).
+  - `uv run ruff check .`: `No issues found`; `uv run mypy app`: `No issues found`; `Select-String -Path app\api\*.py -Pattern "role =="`: `no inline role checks`.
 - Commits:
-- Known limitations:
+  - `56efde2` Add task create, read, update and delete
+  - `3621338` Add optimistic locking to task updates
+  - `0a9be4d` Add task moves with fractional board positions
+  - `6a38032` Add task comments with author permissions
+  - `Log task and comment activity in the same transaction` (final step)
+- Known limitations: None. Task search, filtering, and cursor pagination are added in Plan 007.

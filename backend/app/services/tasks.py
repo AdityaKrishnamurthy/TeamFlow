@@ -7,10 +7,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemDetailError
+from app.models.activity import ActivityLog
 from app.models.enums import TaskPriority, TaskStatus
 from app.models.project import ProjectMember
 from app.models.task import Task
 from app.schemas.tasks import TaskResponse
+from app.services.activity import serialize_diff_value
 
 POSITION_STEP = Decimal("1000")
 MIN_POSITION_GAP = Decimal("0.000001")
@@ -111,6 +113,21 @@ async def create_task(
         created_by=creator_id,
     )
     db.add(task)
+    await db.flush()
+    db.add(
+        ActivityLog(
+            project_id=project_id,
+            actor_id=creator_id,
+            entity_type="task",
+            entity_id=task.id,
+            action="task.created",
+            meta={
+                "title": task.title,
+                "status": task.status.value,
+                "priority": task.priority.value,
+            },
+        )
+    )
     await db.commit()
     await db.refresh(task)
     return task
@@ -172,6 +189,7 @@ async def update_task_fields(
     *,
     project_id: uuid.UUID,
     task_id: uuid.UUID,
+    actor_id: uuid.UUID,
     expected_version: int,
     title: str | None,
     description: str | None,
@@ -186,6 +204,11 @@ async def update_task_fields(
 
     if "assignee_id" in fields_set:
         await validate_project_assignee(db, project_id=project_id, assignee_id=assignee_id)
+
+    old_snapshot = {
+        field: getattr(existing, field)
+        for field in ("title", "description", "status", "priority", "assignee_id", "due_date")
+    }
 
     values: dict[str, Any] = {
         "version": Task.version + 1,
@@ -222,6 +245,25 @@ async def update_task_fields(
         current = await get_task_or_404(db, project_id=project_id, task_id=task_id)
         _raise_version_conflict(current)
 
+    diff: dict[str, Any] = {}
+    for field, old_val in old_snapshot.items():
+        if field in fields_set:
+            new_val = getattr(updated, field)
+            s_old = serialize_diff_value(old_val)
+            s_new = serialize_diff_value(new_val)
+            if s_old != s_new:
+                diff[field] = [s_old, s_new]
+
+    db.add(
+        ActivityLog(
+            project_id=project_id,
+            actor_id=actor_id,
+            entity_type="task",
+            entity_id=updated.id,
+            action="task.updated",
+            meta=diff,
+        )
+    )
     await db.commit()
     await db.refresh(updated)
     return updated
@@ -232,6 +274,7 @@ async def move_task(
     *,
     project_id: uuid.UUID,
     task_id: uuid.UUID,
+    actor_id: uuid.UUID | None = None,
     expected_version: int,
     target_status: TaskStatus,
     prev_task_id: uuid.UUID | None,
@@ -259,6 +302,8 @@ async def move_task(
     existing = await get_task_or_404(db, project_id=project_id, task_id=task_id)
     if existing.version != expected_version:
         _raise_version_conflict(existing)
+    old_status = existing.status
+    old_position = existing.position
 
     column_tasks = list(
         (
@@ -369,6 +414,19 @@ async def move_task(
                     update(Task).where(Task.id == sibling.id).values(position=target_pos)
                 )
 
+    move_meta: dict[str, Any] = {"position": [str(old_position), str(updated.position)]}
+    if old_status != target_status:
+        move_meta["status"] = [old_status.value, target_status.value]
+    db.add(
+        ActivityLog(
+            project_id=project_id,
+            actor_id=actor_id,
+            entity_type="task",
+            entity_id=updated.id,
+            action="task.moved",
+            meta=move_meta,
+        )
+    )
     await db.commit()
     await db.refresh(updated)
     return updated, needs_renorm
@@ -379,10 +437,22 @@ async def delete_task(
     *,
     project_id: uuid.UUID,
     task_id: uuid.UUID,
+    actor_id: uuid.UUID,
 ) -> None:
-    """Delete a task inside the given project."""
+    """Delete a task inside the given project and log the deletion."""
     task = await get_task_or_404(db, project_id=project_id, task_id=task_id)
+    title = task.title
     await db.delete(task)
+    db.add(
+        ActivityLog(
+            project_id=project_id,
+            actor_id=actor_id,
+            entity_type="task",
+            entity_id=task_id,
+            action="task.deleted",
+            meta={"title": title},
+        )
+    )
     await db.commit()
 
 

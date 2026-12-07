@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from app.api.activity import router as activity_router
 from app.api.comments import comments_router, task_comments_router
 from app.api.invitations import public_router as public_invitations_router
 from app.api.invitations import router as project_invitations_router
@@ -52,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(tasks_router)
     application.include_router(task_comments_router)
     application.include_router(comments_router)
+    application.include_router(activity_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:
