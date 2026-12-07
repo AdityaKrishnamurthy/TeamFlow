@@ -16,6 +16,7 @@ from app.auth.router import router as auth_router
 from app.auth.router import users_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
+from app.core.request_id import RequestIDMiddleware
 from app.db.redis import create_redis_client
 from app.realtime import RealtimeManager
 
@@ -51,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = resolved_settings
     application.state.realtime = RealtimeManager()
     register_exception_handlers(application)
+    application.add_middleware(RequestIDMiddleware)
 
     application.include_router(auth_router)
     application.include_router(users_router)

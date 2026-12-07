@@ -1,8 +1,14 @@
+import logging
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.request_id import get_request_id, resolve_or_generate_request_id
+
+logger = logging.getLogger("teamflow.errors")
 
 
 class ProblemDetailError(Exception):
@@ -27,6 +33,16 @@ class ProblemDetailError(Exception):
         self.extra = extra
 
 
+def _resolve_request_id(request: Request) -> str:
+    state_id: str | None = getattr(request.state, "request_id", None)
+    if state_id:
+        return state_id
+    ctx_id = get_request_id()
+    if ctx_id:
+        return ctx_id
+    return resolve_or_generate_request_id(request.headers.get("x-request-id"))
+
+
 def _problem_response(
     *,
     request: Request,
@@ -37,20 +53,25 @@ def _problem_response(
     headers: dict[str, str] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> JSONResponse:
+    request_id = _resolve_request_id(request)
     body: dict[str, Any] = {
         "type": error_type,
         "title": title,
         "status": status_code,
         "detail": detail,
         "instance": str(request.url.path),
+        "request_id": request_id,
     }
     if extra:
         body.update(extra)
+
+    response_headers = dict(headers) if headers else {}
+    response_headers.setdefault("X-Request-ID", request_id)
     return JSONResponse(
         status_code=status_code,
         content=body,
         media_type="application/problem+json",
-        headers=headers,
+        headers=response_headers,
     )
 
 
@@ -69,8 +90,8 @@ def register_exception_handlers(app: FastAPI) -> None:
             extra=exc.extra,
         )
 
-    @app.exception_handler(HTTPException)
-    async def handle_http_exception(request: Request, exc: HTTPException) -> JSONResponse:
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         detail = exc.detail if isinstance(exc.detail, str) else "Request failed"
         return _problem_response(
             request=request,
@@ -99,4 +120,22 @@ def register_exception_handlers(app: FastAPI) -> None:
             detail="One or more request fields failed validation.",
             error_type="https://teamflow.dev/problems/validation-error",
             extra={"errors": errors},
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
+        request_id = _resolve_request_id(request)
+        logger.exception(
+            "Unhandled server error on %s %s (request_id=%s)",
+            request.method,
+            request.url.path,
+            request_id,
+            exc_info=exc,
+        )
+        return _problem_response(
+            request=request,
+            status_code=500,
+            title="Internal server error",
+            detail="An unexpected error occurred.",
+            error_type="https://teamflow.dev/problems/internal-error",
         )

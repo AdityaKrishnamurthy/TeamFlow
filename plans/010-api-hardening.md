@@ -42,7 +42,7 @@ cd backend && uv run pytest -q && curl -s localhost:8000/metrics | head
 `docs/notes/010-hardening.md`: the token bucket; why idempotency matters on flaky networks; RED metrics.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:
