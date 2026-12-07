@@ -39,7 +39,7 @@ cd backend && uv run pytest -q
 `docs/notes/009-realtime.md`: why pub/sub is needed with multiple instances; WebSocket vs SSE.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:

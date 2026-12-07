@@ -11,11 +11,13 @@ from app.api.invitations import public_router as public_invitations_router
 from app.api.invitations import router as project_invitations_router
 from app.api.projects import router as projects_router
 from app.api.tasks import router as tasks_router
+from app.api.ws import router as ws_router
 from app.auth.router import router as auth_router
 from app.auth.router import users_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.db.redis import create_redis_client
+from app.realtime import RealtimeManager
 
 
 class HealthResponse(BaseModel):
@@ -32,10 +34,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         redis_client = create_redis_client(resolved_settings.redis_url)
+        realtime_manager = RealtimeManager()
         app.state.redis = redis_client
+        app.state.realtime = realtime_manager
         try:
             yield
         finally:
+            await realtime_manager.shutdown()
             await redis_client.aclose()
 
     application = FastAPI(
@@ -44,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
+    application.state.realtime = RealtimeManager()
     register_exception_handlers(application)
 
     application.include_router(auth_router)
@@ -56,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(comments_router)
     application.include_router(activity_router)
     application.include_router(admin_router)
+    application.include_router(ws_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:

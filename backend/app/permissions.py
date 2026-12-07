@@ -9,6 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
+from app.auth.tokens import decode_access_token
+from app.core.config import Settings
 from app.core.errors import ProblemDetailError
 from app.db.session import get_db
 from app.models.enums import ProjectRole
@@ -322,3 +324,53 @@ def require_comment_delete() -> Callable[..., Awaitable[CommentContext]]:
         )
 
     return _authorize
+
+
+class WebSocketAuthError(Exception):
+    """Raised when WebSocket handshake auth or project authorization fails."""
+
+    def __init__(self, code: int, reason: str) -> None:
+        self.code = code
+        self.reason = reason
+        super().__init__(reason)
+
+
+async def authorize_ws_project_access(
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    token: str | None,
+    settings: Settings,
+) -> ProjectContext:
+    """Validate JWT access token and PROJECT_VIEW permission before accepting a WebSocket."""
+    if not token:
+        raise WebSocketAuthError(4401, "Missing access token.")
+
+    try:
+        claims = decode_access_token(token, settings)
+    except ProblemDetailError as exc:
+        raise WebSocketAuthError(4401, exc.detail) from exc
+
+    user = (await db.execute(select(User).where(User.id == claims.user_id))).scalar_one_or_none()
+    if user is None:
+        raise WebSocketAuthError(4401, "User not found.")
+
+    row = (
+        await db.execute(
+            select(Project, ProjectMember)
+            .join(ProjectMember, ProjectMember.project_id == Project.id)
+            .where(
+                Project.id == project_id,
+                ProjectMember.user_id == user.id,
+            )
+        )
+    ).one_or_none()
+
+    if row is None:
+        raise WebSocketAuthError(4403, "Project access forbidden.")
+
+    project, membership = row
+    if not has_permission(membership.role, Action.PROJECT_VIEW):
+        raise WebSocketAuthError(4403, "Project view permission required.")
+
+    return ProjectContext(project=project, membership=membership, user=user)
