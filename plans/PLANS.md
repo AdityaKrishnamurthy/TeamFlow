@@ -5,7 +5,7 @@ Run plans in order. One plan at a time. Update status and the plan's completion 
 | Plan | Milestone | Status | Depends on | Est. |
 |---|---|---|---|---|
 | 001 | Repository setup, tooling, CI skeleton | Done | — | 1 day |
-| 002 | Database schema and migrations | Ready | 001 | 1 day |
+| 002 | Database schema and migrations | In progress | 001 | 1 day |
 | 003 | Authentication: Argon2, JWT, rotating refresh tokens | Ready | 002 | 2 days |
 | 004 | Projects, memberships and the permission layer (RBAC) | Ready | 003 | 1–2 days |
 | 005 | Invitations | Ready | 004 | 1 day |

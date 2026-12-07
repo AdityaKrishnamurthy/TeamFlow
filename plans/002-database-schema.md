@@ -56,7 +56,7 @@ uv run pytest -q && uv run mypy app
 `docs/notes/002-schema.md`: why UUIDs, why a join table for members, what each `ON DELETE` choice means, why `version` exists, why tests use real Postgres.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:
