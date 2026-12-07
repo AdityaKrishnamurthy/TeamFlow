@@ -16,7 +16,8 @@ from app.models.invitation import Invitation
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.permissions import can_assign_role
-from app.schemas.invitations import InvitationResponse
+from app.schemas.invitations import InvitationPreviewResponse, InvitationResponse
+from app.schemas.projects import ProjectResponse
 
 INVITATION_TTL_DAYS = 7
 
@@ -186,3 +187,141 @@ async def revoke_invitation(
         )
     )
     await db.commit()
+
+
+async def preview_invitation(
+    db: AsyncSession,
+    *,
+    raw_token: str,
+) -> InvitationPreviewResponse:
+    """Return public project and role details for a valid, unaccepted invitation token."""
+    token_hash = hash_invitation_token(raw_token)
+    row = (
+        await db.execute(
+            select(Invitation, Project, User.name)
+            .join(Project, Project.id == Invitation.project_id)
+            .outerjoin(User, User.id == Invitation.invited_by)
+            .where(Invitation.token_hash == token_hash)
+        )
+    ).one_or_none()
+    if row is None:
+        raise ProblemDetailError(
+            status_code=404,
+            title="Invitation not found",
+            detail="Invitation link is invalid.",
+            error_type="https://teamflow.dev/problems/invitation-not-found",
+        )
+
+    invitation, project, inviter_name = row
+    if invitation.accepted_at is not None:
+        raise ProblemDetailError(
+            status_code=409,
+            title="Invitation already accepted",
+            detail="This invitation has already been accepted.",
+            error_type="https://teamflow.dev/problems/invitation-accepted",
+        )
+    if invitation.expires_at <= datetime.now(UTC):
+        raise ProblemDetailError(
+            status_code=410,
+            title="Invitation expired",
+            detail="This invitation link has expired.",
+            error_type="https://teamflow.dev/problems/invitation-expired",
+        )
+
+    return InvitationPreviewResponse(
+        project_id=project.id,
+        project_name=project.name,
+        inviter_name=inviter_name,
+        role=invitation.role,
+        expires_at=invitation.expires_at,
+    )
+
+
+async def accept_invitation(
+    db: AsyncSession,
+    *,
+    raw_token: str,
+    user: User,
+) -> ProjectResponse:
+    """Atomically accept an invitation, create project membership, and log activity."""
+    token_hash = hash_invitation_token(raw_token)
+    invitation = (
+        await db.execute(
+            select(Invitation).where(Invitation.token_hash == token_hash).with_for_update()
+        )
+    ).scalar_one_or_none()
+
+    if invitation is None:
+        raise ProblemDetailError(
+            status_code=404,
+            title="Invitation not found",
+            detail="Invitation link is invalid.",
+            error_type="https://teamflow.dev/problems/invitation-not-found",
+        )
+    if invitation.accepted_at is not None:
+        raise ProblemDetailError(
+            status_code=409,
+            title="Invitation already accepted",
+            detail="This invitation has already been accepted.",
+            error_type="https://teamflow.dev/problems/invitation-accepted",
+        )
+    now = datetime.now(UTC)
+    if invitation.expires_at <= now:
+        raise ProblemDetailError(
+            status_code=410,
+            title="Invitation expired",
+            detail="This invitation link has expired.",
+            error_type="https://teamflow.dev/problems/invitation-expired",
+        )
+    if normalize_email(user.email) != normalize_email(invitation.email):
+        raise ProblemDetailError(
+            status_code=403,
+            title="Email mismatch",
+            detail="This invitation was sent to a different email address.",
+            error_type="https://teamflow.dev/problems/invitation-email-mismatch",
+        )
+
+    project = (
+        await db.execute(select(Project).where(Project.id == invitation.project_id))
+    ).scalar_one()
+
+    try:
+        async with db.begin_nested():
+            db.add(
+                ProjectMember(
+                    project_id=project.id,
+                    user_id=user.id,
+                    role=invitation.role,
+                )
+            )
+            await db.flush()
+    except IntegrityError as exc:
+        raise ProblemDetailError(
+            status_code=409,
+            title="Already a member",
+            detail="You are already a member of this project.",
+            error_type="https://teamflow.dev/problems/already-member",
+        ) from exc
+
+    invitation.accepted_at = now
+    db.add(
+        ActivityLog(
+            project_id=project.id,
+            actor_id=user.id,
+            entity_type="invitation",
+            entity_id=invitation.id,
+            action="invitation.accepted",
+            meta={"email": user.email, "role": invitation.role.value},
+        )
+    )
+    await db.commit()
+
+    return ProjectResponse(
+        id=project.id,
+        name=project.name,
+        description=project.description,
+        owner_id=project.owner_id,
+        role=invitation.role,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+    )

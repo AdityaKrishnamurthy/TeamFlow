@@ -4,18 +4,27 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_app_settings
+from app.auth.dependencies import get_app_settings, get_current_user
 from app.core.config import Settings
 from app.db.session import get_db
+from app.models.user import User
 from app.permissions import Action, ProjectContext, require
-from app.schemas.invitations import InvitationCreateRequest, InvitationResponse
+from app.schemas.invitations import (
+    InvitationCreateRequest,
+    InvitationPreviewResponse,
+    InvitationResponse,
+)
+from app.schemas.projects import ProjectResponse
 from app.services.invitations import (
+    accept_invitation,
     create_invitation,
     list_pending_invitations,
+    preview_invitation,
     revoke_invitation,
 )
 
 router = APIRouter(prefix="/projects/{project_id}/invitations", tags=["invitations"])
+public_router = APIRouter(prefix="/invitations", tags=["invitations"])
 
 
 @router.post("", response_model=InvitationResponse, status_code=status.HTTP_201_CREATED)
@@ -58,3 +67,22 @@ async def revoke_invitation_endpoint(
         actor_id=ctx.user.id,
         invitation_id=invitation_id,
     )
+
+
+@public_router.get("/{token}", response_model=InvitationPreviewResponse)
+async def preview_invitation_endpoint(
+    token: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> InvitationPreviewResponse:
+    """Publicly preview an invitation before accepting it."""
+    return await preview_invitation(db, raw_token=token)
+
+
+@public_router.post("/{token}/accept", response_model=ProjectResponse)
+async def accept_invitation_endpoint(
+    token: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProjectResponse:
+    """Accept a project invitation as the matching authenticated user."""
+    return await accept_invitation(db, raw_token=token, user=current_user)

@@ -140,3 +140,78 @@ async def test_create_list_and_revoke_invitation_stores_only_token_hash(
         json={"email": "abhiram@example.com", "role": "admin"},
     )
     assert reinvited.status_code == 201
+
+
+async def test_preview_and_accept_invitation_flow(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    _, owner_token = await _make_user(
+        db_session, test_settings, email="prev-owner@example.com", name="Aditya"
+    )
+    _, wrong_token = await _make_user(
+        db_session, test_settings, email="wrong@example.com", name="Wrong User"
+    )
+    invitee, invitee_token = await _make_user(
+        db_session, test_settings, email="abhiram2@example.com", name="Abhiram"
+    )
+
+    project_resp = await client.post(
+        "/projects",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"name": "Study Assistant"},
+    )
+    project_id = project_resp.json()["id"]
+
+    inv_resp = await client.post(
+        f"/projects/{project_id}/invitations",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"email": "Abhiram2@Example.com", "role": "member"},
+    )
+    raw_token = inv_resp.json()["accept_url"].rsplit("/", 1)[-1]
+
+    # Public preview works without auth.
+    preview = await client.get(f"/invitations/{raw_token}")
+    assert preview.status_code == 200
+    preview_data = preview.json()
+    assert preview_data["project_name"] == "Study Assistant"
+    assert preview_data["inviter_name"] == "Aditya"
+    assert preview_data["role"] == "member"
+
+    # Unauthenticated accept -> 401; wrong email -> 403.
+    assert (await client.post(f"/invitations/{raw_token}/accept")).status_code == 401
+    assert (
+        await client.post(
+            f"/invitations/{raw_token}/accept",
+            headers={"Authorization": f"Bearer {wrong_token}"},
+        )
+    ).status_code == 403
+
+    # Matching user accepts -> 200 and becomes a member.
+    accept = await client.post(
+        f"/invitations/{raw_token}/accept",
+        headers={"Authorization": f"Bearer {invitee_token}"},
+    )
+    assert accept.status_code == 200
+    assert accept.json()["id"] == project_id
+    assert accept.json()["role"] == "member"
+
+    member_row = (
+        await db_session.execute(
+            select(ProjectMember).where(
+                ProjectMember.project_id == project_id,
+                ProjectMember.user_id == invitee.id,
+            )
+        )
+    ).scalar_one()
+    assert member_row.role == ProjectRole.MEMBER
+
+    # Previewing or accepting a second time returns 409.
+    assert (await client.get(f"/invitations/{raw_token}")).status_code == 409
+    assert (
+        await client.post(
+            f"/invitations/{raw_token}/accept",
+            headers={"Authorization": f"Bearer {invitee_token}"},
+        )
+    ).status_code == 409
