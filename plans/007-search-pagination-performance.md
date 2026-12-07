@@ -45,7 +45,7 @@ cd backend && uv run python scripts/seed_large.py && uv run pytest -q
 `docs/notes/007-performance.md`: why OFFSET gets slow, how GIN works at a high level, how to read EXPLAIN output.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Before/after numbers:
 - Commits:
 - Known limitations:

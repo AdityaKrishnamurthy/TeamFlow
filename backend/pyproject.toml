@@ -18,6 +18,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "faker>=33.0.0,<38.0.0",
     "httpx>=0.27.0,<1.0.0",
     "mypy>=1.13.0,<2.0.0",
     "pytest>=8.3.0,<9.0.0",
