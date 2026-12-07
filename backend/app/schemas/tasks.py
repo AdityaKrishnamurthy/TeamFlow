@@ -73,3 +73,10 @@ class TaskMoveRequest(BaseModel):
     status: TaskStatus
     prev_task_id: uuid.UUID | None = None
     next_task_id: uuid.UUID | None = None
+
+
+class TaskPageResponse(BaseModel):
+    """Paginated list of tasks with an opaque pagination cursor."""
+
+    items: list[TaskResponse]
+    next_cursor: str | None = None

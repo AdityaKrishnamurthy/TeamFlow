@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, NoReturn
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemDetailError
@@ -133,20 +133,56 @@ async def create_task(
     return task
 
 
-async def list_tasks(db: AsyncSession, *, project_id: uuid.UUID) -> list[Task]:
-    """List all tasks in a project ordered by status and board position."""
-    rows = (
-        (
-            await db.execute(
-                select(Task)
-                .where(Task.project_id == project_id)
-                .order_by(Task.status.asc(), Task.position.asc(), Task.id.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return list(rows)
+async def list_tasks(
+    db: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    q: str | None = None,
+    status: TaskStatus | None = None,
+    assignee_id: uuid.UUID | None = None,
+    priority: TaskPriority | None = None,
+    sort: str = "position",
+    cursor: str | None = None,
+    limit: int = 50,
+) -> tuple[list[Task], str | None]:
+    """Baseline task listing using ILIKE search and OFFSET pagination."""
+    offset = 0
+    if cursor is not None:
+        try:
+            offset = max(int(cursor), 0)
+        except ValueError as exc:
+            raise ProblemDetailError(
+                status_code=400,
+                title="Invalid cursor",
+                detail="Pagination cursor is malformed.",
+                error_type="https://teamflow.dev/problems/invalid-cursor",
+            ) from exc
+
+    stmt = select(Task).where(Task.project_id == project_id)
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(or_(Task.title.ilike(pattern), Task.description.ilike(pattern)))
+    if status is not None:
+        stmt = stmt.where(Task.status == status)
+    if assignee_id is not None:
+        stmt = stmt.where(Task.assignee_id == assignee_id)
+    if priority is not None:
+        stmt = stmt.where(Task.priority == priority)
+
+    if sort == "created_at":
+        stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
+    elif sort == "due_date":
+        stmt = stmt.order_by(Task.due_date.asc().nulls_last(), Task.id.asc())
+    elif sort == "priority":
+        stmt = stmt.order_by(Task.priority.desc(), Task.position.asc(), Task.id.asc())
+    else:
+        stmt = stmt.order_by(Task.status.asc(), Task.position.asc(), Task.id.asc())
+
+    rows = list((await db.execute(stmt.offset(offset).limit(limit + 1))).scalars().all())
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    next_cursor = str(offset + limit) if has_more else None
+    return items, next_cursor
 
 
 async def get_task_or_404(

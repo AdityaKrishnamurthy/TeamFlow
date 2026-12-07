@@ -1,14 +1,16 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.models.enums import TaskPriority, TaskStatus
 from app.permissions import Action, ProjectContext, require
 from app.schemas.tasks import (
     TaskCreateRequest,
     TaskMoveRequest,
+    TaskPageResponse,
     TaskResponse,
     TaskUpdateRequest,
 )
@@ -50,14 +52,37 @@ async def create_task_endpoint(
     return to_task_response(task)
 
 
-@router.get("", response_model=list[TaskResponse])
+@router.get("", response_model=TaskPageResponse)
 async def list_tasks_endpoint(
     ctx: Annotated[ProjectContext, Depends(require(Action.PROJECT_VIEW))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[TaskResponse]:
-    """List tasks in the project."""
-    tasks = await list_tasks(db, project_id=ctx.project.id)
-    return [to_task_response(t) for t in tasks]
+    q: Annotated[str | None, Query()] = None,
+    status_filter: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    assignee: Annotated[uuid.UUID | None, Query()] = None,
+    priority: Annotated[TaskPriority | None, Query()] = None,
+    sort: Annotated[
+        Literal["position", "created_at", "due_date", "priority", "relevance"],
+        Query(),
+    ] = "position",
+    cursor: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> TaskPageResponse:
+    """List and filter tasks in the project."""
+    items, next_cursor = await list_tasks(
+        db,
+        project_id=ctx.project.id,
+        q=q,
+        status=status_filter,
+        assignee_id=assignee,
+        priority=priority,
+        sort=sort,
+        cursor=cursor,
+        limit=limit,
+    )
+    return TaskPageResponse(
+        items=[to_task_response(t) for t in items],
+        next_cursor=next_cursor,
+    )
 
 
 @router.get("/{task_id}", response_model=TaskResponse)

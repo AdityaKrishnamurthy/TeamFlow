@@ -130,7 +130,7 @@ async def test_task_crud_and_assignee_validation(
         headers={"Authorization": f"Bearer {viewer_token}"},
     )
     assert listed.status_code == 200
-    assert [t["id"] for t in listed.json()] == [task_id]
+    assert [t["id"] for t in listed.json()["items"]] == [task_id]
 
     fetched = await client.get(
         f"/projects/{project_id}/tasks/{task_id}",
@@ -355,7 +355,7 @@ async def test_task_move_fractional_positions_and_1000_gap_splits(
         f"/projects/{project_id}/tasks",
         headers={"Authorization": f"Bearer {member_token}"},
     )
-    assert [t["id"] for t in listed.json()] == [id_a, id_c, id_b, id_d]
+    assert [t["id"] for t in listed.json()["items"]] == [id_a, id_c, id_b, id_d]
 
     # Now perform 1,000 consecutive moves into the exact gap right after A,
     # alternating C and D so every move halves the gap and triggers renormalization.
