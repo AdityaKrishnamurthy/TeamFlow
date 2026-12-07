@@ -24,10 +24,12 @@ import { RequireAuth } from "@/components/auth/require-auth";
 import { CreateTaskDialog } from "@/components/board/create-task-dialog";
 import { DroppableKanbanColumn } from "@/components/board/droppable-kanban-column";
 import { KanbanCardView } from "@/components/board/kanban-card";
+import { PresenceAvatars } from "@/components/board/presence-avatars";
 import { SortableKanbanCard } from "@/components/board/sortable-kanban-card";
 import { AppShell } from "@/components/layout/app-shell";
 import { ProjectRoleBadge } from "@/components/projects/project-role-badge";
 import { useAuth } from "@/components/providers/auth-context";
+import { useProjectRealtime } from "@/hooks/use-project-realtime";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -95,6 +97,11 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
   const tasksQuery = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => api.tasks.list(projectId, { sort: "position", limit: 200 }),
+    enabled: !!user && !!projectId && projectQuery.isSuccess,
+  });
+
+  const realtime = useProjectRealtime({
+    projectId,
     enabled: !!user && !!projectId && projectQuery.isSuccess,
   });
 
@@ -265,6 +272,7 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <PresenceAvatars users={realtime.onlineUsers} status={realtime.status} />
           {canEdit && (
             <Button
               type="button"
