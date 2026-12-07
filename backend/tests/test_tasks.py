@@ -1,11 +1,19 @@
+import asyncio
+from collections.abc import AsyncGenerator
+
 from app.auth.passwords import hash_password
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
+from app.db.redis import get_redis
+from app.db.session import create_session_factory, get_db
+from app.main import create_app
 from app.models.enums import ProjectRole
-from app.models.project import ProjectMember
+from app.models.project import Project, ProjectMember
 from app.models.user import User
-from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 
 async def _setup_project_users(
@@ -131,7 +139,10 @@ async def test_task_crud_and_assignee_validation(
     # Updating to non-member assignee fails with 422.
     bad_patch = await client.patch(
         f"/projects/{project_id}/tasks/{task_id}",
-        headers={"Authorization": f"Bearer {member_token}"},
+        headers={
+            "Authorization": f"Bearer {member_token}",
+            "If-Match": '"1"',
+        },
         json={"assignee_id": str(outsider_user.id)},
     )
     assert bad_patch.status_code == 422
@@ -155,3 +166,136 @@ async def test_task_crud_and_assignee_validation(
             headers={"Authorization": f"Bearer {admin_token}"},
         )
     ).status_code == 404
+
+
+async def test_optimistic_locking_etag_and_409_conflict(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    project_id, users = await _setup_project_users(client, db_session, test_settings, prefix="lock")
+    member_token = users["member"][1]
+    admin_token = users["admin"][1]
+
+    create_resp = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={"title": "Concurrent edit target"},
+    )
+    assert create_resp.status_code == 201
+    assert create_resp.headers["etag"] == '"1"'
+    task_id = create_resp.json()["id"]
+
+    get_resp = await client.get(
+        f"/projects/{project_id}/tasks/{task_id}",
+        headers={"Authorization": f"Bearer {member_token}"},
+    )
+    assert get_resp.headers["etag"] == '"1"'
+
+    # Missing If-Match -> 428; malformed If-Match -> 400.
+    missing = await client.patch(
+        f"/projects/{project_id}/tasks/{task_id}",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={"title": "Missing header"},
+    )
+    assert missing.status_code == 428
+
+    malformed = await client.patch(
+        f"/projects/{project_id}/tasks/{task_id}",
+        headers={"Authorization": f"Bearer {member_token}", "If-Match": '"abc"'},
+        json={"title": "Bad header"},
+    )
+    assert malformed.status_code == 400
+
+    # First client wins with version 1 -> becomes version 2.
+    win = await client.patch(
+        f"/projects/{project_id}/tasks/{task_id}",
+        headers={"Authorization": f"Bearer {member_token}", "If-Match": '"1"'},
+        json={"title": "Updated by member"},
+    )
+    assert win.status_code == 200
+    assert win.headers["etag"] == '"2"'
+    assert win.json()["version"] == 2
+
+    # Second client sending stale If-Match "1" receives 409 with current version 2.
+    lose = await client.patch(
+        f"/projects/{project_id}/tasks/{task_id}",
+        headers={"Authorization": f"Bearer {admin_token}", "If-Match": '"1"'},
+        json={"title": "Stale admin edit"},
+    )
+    assert lose.status_code == 409
+    assert lose.headers["content-type"].startswith("application/problem+json")
+    assert lose.headers["etag"] == '"2"'
+    assert lose.json()["current"]["version"] == 2
+    assert lose.json()["current"]["title"] == "Updated by member"
+
+
+async def test_concurrent_task_updates_produce_one_200_and_one_409(
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    owner_id = None
+    project_id = None
+    try:
+        app = create_app(test_settings)
+        app.state.redis = redis_client
+
+        async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+            async with session_factory() as req_session:
+                yield req_session
+
+        async def override_get_redis() -> Redis:
+            return redis_client
+
+        app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_redis] = override_get_redis
+
+        async with session_factory() as setup_db:
+            owner = User(
+                email="conc-lock-owner@example.com",
+                name="Lock Owner",
+                password_hash=hash_password("strong-password-123"),
+            )
+            setup_db.add(owner)
+            await setup_db.flush()
+            owner_id = owner.id
+            await setup_db.commit()
+
+        token, _ = create_access_token(owner_id, test_settings)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as api:
+            proj = await api.post(
+                "/projects",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"name": "Concurrent Lock"},
+            )
+            project_id = proj.json()["id"]
+            task = await api.post(
+                f"/projects/{project_id}/tasks",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"title": "Race task"},
+            )
+            task_id = task.json()["id"]
+
+        async def patch_title(title: str) -> int:
+            async with AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="https://test",
+            ) as c:
+                resp = await c.patch(
+                    f"/projects/{project_id}/tasks/{task_id}",
+                    headers={"Authorization": f"Bearer {token}", "If-Match": '"1"'},
+                    json={"title": title},
+                )
+                return resp.status_code
+
+        statuses = await asyncio.gather(patch_title("Winner A"), patch_title("Winner B"))
+        assert sorted(statuses) == [200, 409]
+    finally:
+        async with session_factory() as cleanup_db:
+            if project_id is not None:
+                await cleanup_db.execute(delete(Project).where(Project.id == project_id))
+            if owner_id is not None:
+                await cleanup_db.execute(delete(User).where(User.id == owner_id))
+            await cleanup_db.commit()

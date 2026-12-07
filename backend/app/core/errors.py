@@ -16,6 +16,7 @@ class ProblemDetailError(Exception):
         detail: str,
         error_type: str = "about:blank",
         headers: dict[str, str] | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(detail)
         self.status_code = status_code
@@ -23,6 +24,7 @@ class ProblemDetailError(Exception):
         self.detail = detail
         self.error_type = error_type
         self.headers = headers
+        self.extra = extra
 
 
 def _problem_response(
@@ -64,6 +66,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             detail=exc.detail,
             error_type=exc.error_type,
             headers=exc.headers,
+            extra=exc.extra,
         )
 
     @app.exception_handler(HTTPException)

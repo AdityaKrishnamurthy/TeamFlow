@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -10,8 +10,10 @@ from app.schemas.tasks import TaskCreateRequest, TaskResponse, TaskUpdateRequest
 from app.services.tasks import (
     create_task,
     delete_task,
+    format_etag,
     get_task_or_404,
     list_tasks,
+    parse_if_match,
     to_task_response,
     update_task_fields,
 )
@@ -22,6 +24,7 @@ router = APIRouter(prefix="/projects/{project_id}/tasks", tags=["tasks"])
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
 async def create_task_endpoint(
     body: TaskCreateRequest,
+    response: Response,
     ctx: Annotated[ProjectContext, Depends(require(Action.TASK_CREATE))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskResponse:
@@ -37,6 +40,7 @@ async def create_task_endpoint(
         assignee_id=body.assignee_id,
         due_date=body.due_date,
     )
+    response.headers["ETag"] = format_etag(task.version)
     return to_task_response(task)
 
 
@@ -53,11 +57,13 @@ async def list_tasks_endpoint(
 @router.get("/{task_id}", response_model=TaskResponse)
 async def get_task_endpoint(
     task_id: uuid.UUID,
+    response: Response,
     ctx: Annotated[ProjectContext, Depends(require(Action.PROJECT_VIEW))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskResponse:
-    """Fetch a single task in the project."""
+    """Fetch a single task in the project with its ETag version."""
     task = await get_task_or_404(db, project_id=ctx.project.id, task_id=task_id)
+    response.headers["ETag"] = format_etag(task.version)
     return to_task_response(task)
 
 
@@ -65,14 +71,18 @@ async def get_task_endpoint(
 async def update_task_endpoint(
     task_id: uuid.UUID,
     body: TaskUpdateRequest,
+    response: Response,
     ctx: Annotated[ProjectContext, Depends(require(Action.TASK_EDIT))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> TaskResponse:
-    """Update a task's fields."""
+    """Update a task's fields using optimistic concurrency via If-Match."""
+    expected_version = parse_if_match(if_match)
     task = await update_task_fields(
         db,
         project_id=ctx.project.id,
         task_id=task_id,
+        expected_version=expected_version,
         title=body.title,
         description=body.description,
         status=body.status,
@@ -81,6 +91,7 @@ async def update_task_endpoint(
         due_date=body.due_date,
         fields_set=set(body.model_fields_set),
     )
+    response.headers["ETag"] = format_etag(task.version)
     return to_task_response(task)
 
 

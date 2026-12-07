@@ -1,8 +1,9 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, NoReturn
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemDetailError
@@ -12,6 +13,37 @@ from app.models.task import Task
 from app.schemas.tasks import TaskResponse
 
 POSITION_STEP = Decimal("1000")
+
+
+def format_etag(version: int) -> str:
+    """Format an integer task version as a quoted RFC 7232 ETag."""
+    return f'"{version}"'
+
+
+def parse_if_match(if_match: str | None) -> int:
+    """Parse an If-Match header into an integer version, raising 428 or 400 on error."""
+    if if_match is None or not if_match.strip():
+        raise ProblemDetailError(
+            status_code=428,
+            title="Precondition required",
+            detail="If-Match header with the current task version is required.",
+            error_type="https://teamflow.dev/problems/precondition-required",
+        )
+
+    cleaned = if_match.strip()
+    if cleaned.startswith("W/"):
+        cleaned = cleaned[2:].strip()
+    if cleaned.startswith('"') and cleaned.endswith('"') and len(cleaned) >= 2:
+        cleaned = cleaned[1:-1]
+
+    if not cleaned.isdigit() or int(cleaned) < 1:
+        raise ProblemDetailError(
+            status_code=400,
+            title="Invalid If-Match header",
+            detail='If-Match must be a quoted positive integer version (e.g. "1").',
+            error_type="https://teamflow.dev/problems/invalid-if-match",
+        )
+    return int(cleaned)
 
 
 async def validate_project_assignee(
@@ -119,11 +151,27 @@ async def get_task_or_404(
     return task
 
 
+def _raise_version_conflict(current_task: Task) -> NoReturn:
+    current_payload = to_task_response(current_task).model_dump(mode="json")
+    raise ProblemDetailError(
+        status_code=409,
+        title="Task version conflict",
+        detail=(
+            f"Task was updated concurrently (current version is {current_task.version}). "
+            "Refresh and retry."
+        ),
+        error_type="https://teamflow.dev/problems/version-conflict",
+        headers={"ETag": format_etag(current_task.version)},
+        extra={"current": current_payload},
+    )
+
+
 async def update_task_fields(
     db: AsyncSession,
     *,
     project_id: uuid.UUID,
     task_id: uuid.UUID,
+    expected_version: int,
     title: str | None,
     description: str | None,
     status: TaskStatus | None,
@@ -132,26 +180,50 @@ async def update_task_fields(
     due_date: datetime | None,
     fields_set: set[str],
 ) -> Task:
-    """Update task fields after validating any updated assignee."""
-    task = await get_task_or_404(db, project_id=project_id, task_id=task_id)
+    """Atomically update task fields only if the task's version matches expected_version."""
+    existing = await get_task_or_404(db, project_id=project_id, task_id=task_id)
 
     if "assignee_id" in fields_set:
         await validate_project_assignee(db, project_id=project_id, assignee_id=assignee_id)
-        task.assignee_id = assignee_id
+
+    values: dict[str, Any] = {
+        "version": Task.version + 1,
+        "updated_at": datetime.now(UTC),
+    }
     if "title" in fields_set and title is not None:
-        task.title = title
+        values["title"] = title
     if "description" in fields_set:
-        task.description = description
+        values["description"] = description
     if "status" in fields_set and status is not None:
-        task.status = status
+        values["status"] = status
     if "priority" in fields_set and priority is not None:
-        task.priority = priority
+        values["priority"] = priority
+    if "assignee_id" in fields_set:
+        values["assignee_id"] = assignee_id
     if "due_date" in fields_set:
-        task.due_date = due_date
+        values["due_date"] = due_date
+
+    updated = (
+        await db.execute(
+            update(Task)
+            .where(
+                Task.id == existing.id,
+                Task.project_id == project_id,
+                Task.version == expected_version,
+            )
+            .values(**values)
+            .returning(Task)
+        )
+    ).scalar_one_or_none()
+
+    if updated is None:
+        await db.rollback()
+        current = await get_task_or_404(db, project_id=project_id, task_id=task_id)
+        _raise_version_conflict(current)
 
     await db.commit()
-    await db.refresh(task)
-    return task
+    await db.refresh(updated)
+    return updated
 
 
 async def delete_task(
