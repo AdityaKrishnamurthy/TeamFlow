@@ -22,6 +22,7 @@ from app.services.outbox_handlers import build_outbox_handlers
 from app.services.outbox_relay import relay_once
 from app.services.tasks import create_task
 from fastapi import FastAPI
+from httpx import AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -98,16 +99,28 @@ class ASGIWebSocketSession:
     async def send_text(self, text: str) -> None:
         await self.in_queue.put({"type": "websocket.receive", "text": text})
 
-    async def receive_json(self) -> dict[str, Any]:
+    async def receive_json(self, *, ignore_types: set[str] | None = None) -> dict[str, Any]:
         async with asyncio.timeout(5.0):
             while True:
                 msg = await self.out_queue.get()
                 if msg["type"] == "websocket.send":
-                    return json.loads(msg["text"])  # type: ignore[no-any-return]
+                    payload: dict[str, Any] = json.loads(msg["text"])
+                    if ignore_types and payload.get("type") in ignore_types:
+                        continue
+                    return payload
                 if msg["type"] == "websocket.close":
                     self.close_code = msg.get("code")
                     self.close_reason = msg.get("reason")
                     raise ConnectionError(f"WebSocket closed with code {self.close_code}")
+
+    async def drain_messages(self) -> list[dict[str, Any]]:
+        drained: list[dict[str, Any]] = []
+        await asyncio.sleep(0.05)
+        while not self.out_queue.empty():
+            msg = self.out_queue.get_nowait()
+            if msg["type"] == "websocket.send":
+                drained.append(json.loads(msg["text"]))
+        return drained
 
 
 async def _setup_ws_project(
@@ -264,6 +277,10 @@ async def test_ws_fans_out_committed_board_events_and_ignores_rollback(
                 test_app, f"/projects/{project.id}/ws", query_string=f"token={viewer_token}"
             ) as ws_viewer,
         ):
+            # Drain initial presence join broadcasts before testing rollback
+            await ws_owner.drain_messages()
+            await ws_viewer.drain_messages()
+
             # Uncommitted / rolled-back task creation must NOT publish to WS clients
             async with session_factory() as rolled_back_db:
                 emit(
@@ -366,10 +383,95 @@ async def test_ws_drops_slow_consumer_without_blocking_fast_client(
             )
             await asyncio.sleep(0.02)
 
-        received_fast = [await ws_fast.receive_json() for _ in range(5)]
+        received_fast = [
+            await ws_fast.receive_json(ignore_types={"presence", "ping"}) for _ in range(5)
+        ]
         assert [m["data"]["seq"] for m in received_fast] == [0, 1, 2, 3, 4]
 
         # Slow consumer was evicted cleanly
         assert bounded_manager.connection_count(str(project.id)) == 1
         slow_gate.set()
         await bounded_manager.shutdown()
+
+
+async def test_ws_presence_ttl_heartbeat_and_join_leave_broadcast(
+    client: AsyncClient,
+    test_app: FastAPI,
+    db_session: AsyncSession,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    project, owner, owner_token, viewer, viewer_token, _, outsider_token = await _setup_ws_project(
+        db_session, test_settings
+    )
+    fast_hb_manager = RealtimeManager(heartbeat_interval_seconds=0.05, presence_ttl_seconds=30)
+    test_app.state.realtime = fast_hb_manager
+
+    # Outsider cannot inspect presence
+    outsider_resp = await client.get(
+        f"/projects/{project.id}/presence",
+        headers={"Authorization": f"Bearer {outsider_token}"},
+    )
+    assert outsider_resp.status_code == 404
+
+    async with ASGIWebSocketSession(
+        test_app, f"/projects/{project.id}/ws", query_string=f"token={owner_token}"
+    ) as ws_owner:
+        owner_key = f"presence:{project.id}:{owner.id}"
+        ttl = await redis_client.ttl(owner_key)
+        assert 0 < ttl <= 30
+
+        presence_resp = await client.get(
+            f"/projects/{project.id}/presence",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+        assert presence_resp.status_code == 200
+        assert [u["user_id"] for u in presence_resp.json()["users"]] == [str(owner.id)]
+
+        # Second tab for owner should keep owner online when closed later
+        async with ASGIWebSocketSession(
+            test_app, f"/projects/{project.id}/ws", query_string=f"token={owner_token}"
+        ):
+            pass
+        assert await redis_client.exists(owner_key) == 1
+
+        # Wait for ping heartbeat, send pong, verify TTL refreshed
+        ping_msg = await ws_owner.receive_json(ignore_types={"presence"})
+        assert ping_msg["type"] == "ping"
+        await redis_client.expire(owner_key, 5)
+        await ws_owner.send_text(json.dumps({"type": "pong"}))
+        await asyncio.sleep(0.05)
+        assert await redis_client.ttl(owner_key) > 10
+
+        # Drain pings, connect viewer, assert join presence broadcast + endpoint list
+        await ws_owner.drain_messages()
+        async with ASGIWebSocketSession(
+            test_app, f"/projects/{project.id}/ws", query_string=f"token={viewer_token}"
+        ):
+            joined_msg = await ws_owner.receive_json(ignore_types={"ping"})
+            assert joined_msg["type"] == "presence"
+            assert joined_msg["data"]["action"] == "joined"
+            assert joined_msg["data"]["user_id"] == str(viewer.id)
+
+            both_resp = await client.get(
+                f"/projects/{project.id}/presence",
+                headers={"Authorization": f"Bearer {owner_token}"},
+            )
+            assert {u["user_id"] for u in both_resp.json()["users"]} == {
+                str(owner.id),
+                str(viewer.id),
+            }
+
+        # After viewer disconnects, leave presence event arrives and REST reflects removal
+        left_msg = await ws_owner.receive_json(ignore_types={"ping"})
+        assert left_msg["type"] == "presence"
+        assert left_msg["data"]["action"] == "left"
+        assert left_msg["data"]["user_id"] == str(viewer.id)
+
+        after_resp = await client.get(
+            f"/projects/{project.id}/presence",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+        assert [u["user_id"] for u in after_resp.json()["users"]] == [str(owner.id)]
+
+    await fast_hb_manager.shutdown()
