@@ -17,6 +17,9 @@ import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/client";
 import { sanitizeNextPath } from "@/lib/navigation";
 
+const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL ?? "";
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD ?? "";
+
 const loginSchema = z.object({
   email: z.string().email("Enter a valid email address."),
   password: z.string().min(1, "Password is required."),
@@ -113,6 +116,20 @@ export function LoginForm() {
           <Button type="submit" className="w-full" disabled={isSubmitting}>
             {isSubmitting ? "Signing in..." : "Sign in"}
           </Button>
+
+          {DEMO_EMAIL && DEMO_PASSWORD && (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={isSubmitting}
+              onClick={() => {
+                void onSubmit({ email: DEMO_EMAIL, password: DEMO_PASSWORD });
+              }}
+            >
+              Try Demo Account ({DEMO_EMAIL})
+            </Button>
+          )}
 
           <p className="text-center text-sm text-muted-foreground">
             New to TeamFlow?{" "}

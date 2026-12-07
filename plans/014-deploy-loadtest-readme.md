@@ -47,7 +47,7 @@ curl -s https://<api-domain>/health
 `docs/notes/014-deploy-and-load.md`: what p95 means, why local runs give stable numbers, what limited throughput.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Live URL:
 - k6 results:
 - Commits:
