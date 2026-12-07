@@ -48,7 +48,7 @@ cd ../frontend && npm run lint && npx tsc --noEmit && npm run build
 `docs/notes/001-setup.md`: why uv, why an app factory, what CI does, what Compose health checks are.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:

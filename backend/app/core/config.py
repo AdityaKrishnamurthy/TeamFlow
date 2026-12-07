@@ -1,0 +1,33 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application configuration loaded from environment variables and .env files."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "TeamFlow"
+    app_version: str = "0.1.0"
+    environment: str = "development"
+
+    database_url: str = "postgresql+asyncpg://teamflow:teamflow@localhost:5432/teamflow"
+    redis_url: str = "redis://localhost:6379/0"
+    jwt_secret: str = "dev-only-secret-change-me-before-production"
+
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_from: str = "noreply@teamflow.local"
+
+    frontend_url: str = "http://localhost:3000"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return a cached Settings instance."""
+    return Settings()
