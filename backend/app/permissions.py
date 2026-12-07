@@ -13,6 +13,7 @@ from app.core.errors import ProblemDetailError
 from app.db.session import get_db
 from app.models.enums import ProjectRole
 from app.models.project import Project, ProjectMember
+from app.models.task import Comment, Task
 from app.models.user import User
 
 
@@ -150,5 +151,174 @@ def require(action: Action) -> Callable[..., Awaitable[ProjectContext]]:
             )
 
         return ProjectContext(project=project, membership=membership, user=current_user)
+
+    return _authorize
+
+
+@dataclass(frozen=True, slots=True)
+class TaskContext:
+    """Authorized task, project, membership, and acting user returned by require_task."""
+
+    task: Task
+    project: Project
+    membership: ProjectMember
+    user: User
+
+
+@dataclass(frozen=True, slots=True)
+class CommentContext:
+    """Authorized comment, task, project, membership, and acting user."""
+
+    comment: Comment
+    task: Task
+    project: Project
+    membership: ProjectMember
+    user: User
+
+
+def require_task(action: Action) -> Callable[..., Awaitable[TaskContext]]:
+    """Authorize access to a task route where project_id is resolved from task_id."""
+
+    async def _authorize(
+        task_id: uuid.UUID,
+        current_user: Annotated[User, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> TaskContext:
+        row = (
+            await db.execute(
+                select(Task, Project, ProjectMember)
+                .join(Project, Project.id == Task.project_id)
+                .join(ProjectMember, ProjectMember.project_id == Project.id)
+                .where(
+                    Task.id == task_id,
+                    ProjectMember.user_id == current_user.id,
+                )
+            )
+        ).one_or_none()
+
+        if row is None:
+            raise ProblemDetailError(
+                status_code=404,
+                title="Task not found",
+                detail="Task not found.",
+                error_type="https://teamflow.dev/problems/task-not-found",
+            )
+
+        task, project, membership = row
+        if not has_permission(membership.role, action):
+            raise ProblemDetailError(
+                status_code=403,
+                title="Forbidden",
+                detail=f"Role '{membership.role.value}' does not allow '{action.value}'.",
+                error_type="https://teamflow.dev/problems/forbidden",
+            )
+
+        return TaskContext(task=task, project=project, membership=membership, user=current_user)
+
+    return _authorize
+
+
+def require_comment_edit() -> Callable[..., Awaitable[CommentContext]]:
+    """Authorize comment edits (author only, excluding viewers)."""
+
+    async def _authorize(
+        comment_id: uuid.UUID,
+        current_user: Annotated[User, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> CommentContext:
+        row = (
+            await db.execute(
+                select(Comment, Task, Project, ProjectMember)
+                .join(Task, Task.id == Comment.task_id)
+                .join(Project, Project.id == Task.project_id)
+                .join(ProjectMember, ProjectMember.project_id == Project.id)
+                .where(
+                    Comment.id == comment_id,
+                    ProjectMember.user_id == current_user.id,
+                )
+            )
+        ).one_or_none()
+
+        if row is None:
+            raise ProblemDetailError(
+                status_code=404,
+                title="Comment not found",
+                detail="Comment not found.",
+                error_type="https://teamflow.dev/problems/comment-not-found",
+            )
+
+        comment, task, project, membership = row
+        if (
+            not has_permission(membership.role, Action.COMMENT_EDIT_OWN)
+            or comment.author_id != current_user.id
+        ):
+            raise ProblemDetailError(
+                status_code=403,
+                title="Forbidden",
+                detail="Only the comment author can edit this comment.",
+                error_type="https://teamflow.dev/problems/forbidden",
+            )
+
+        return CommentContext(
+            comment=comment,
+            task=task,
+            project=project,
+            membership=membership,
+            user=current_user,
+        )
+
+    return _authorize
+
+
+def require_comment_delete() -> Callable[..., Awaitable[CommentContext]]:
+    """Authorize comment deletion (own comment for member+, any comment for admin/owner)."""
+
+    async def _authorize(
+        comment_id: uuid.UUID,
+        current_user: Annotated[User, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> CommentContext:
+        row = (
+            await db.execute(
+                select(Comment, Task, Project, ProjectMember)
+                .join(Task, Task.id == Comment.task_id)
+                .join(Project, Project.id == Task.project_id)
+                .join(ProjectMember, ProjectMember.project_id == Project.id)
+                .where(
+                    Comment.id == comment_id,
+                    ProjectMember.user_id == current_user.id,
+                )
+            )
+        ).one_or_none()
+
+        if row is None:
+            raise ProblemDetailError(
+                status_code=404,
+                title="Comment not found",
+                detail="Comment not found.",
+                error_type="https://teamflow.dev/problems/comment-not-found",
+            )
+
+        comment, task, project, membership = row
+        can_delete_any = has_permission(membership.role, Action.COMMENT_DELETE_ANY)
+        can_delete_own = (
+            has_permission(membership.role, Action.COMMENT_DELETE_OWN)
+            and comment.author_id == current_user.id
+        )
+        if not (can_delete_any or can_delete_own):
+            raise ProblemDetailError(
+                status_code=403,
+                title="Forbidden",
+                detail="You do not have permission to delete this comment.",
+                error_type="https://teamflow.dev/problems/forbidden",
+            )
+
+        return CommentContext(
+            comment=comment,
+            task=task,
+            project=project,
+            membership=membership,
+            user=current_user,
+        )
 
     return _authorize
