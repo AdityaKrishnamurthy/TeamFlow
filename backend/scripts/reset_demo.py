@@ -26,7 +26,7 @@ DEMO_PROJECT_NAME = "TeamFlow Product Launch"
 
 async def reset_demo_workspace() -> None:
     """Idempotently reset the public demo user, project, tasks, and sample comments."""
-    demo_email = os.environ.get("DEMO_EMAIL", "demo@teamflow.local").strip().lower()
+    demo_email = os.environ.get("DEMO_EMAIL", "demo@teamflow.app").strip().lower()
     demo_password = os.environ.get("DEMO_PASSWORD", "DemoPassword123!")
 
     engine = create_engine()
@@ -47,11 +47,11 @@ async def reset_demo_workspace() -> None:
                 demo_user.password_hash = hash_password(demo_password)
 
             teammate = (
-                await db.execute(select(User).where(User.email == "alex.demo@teamflow.local"))
+                await db.execute(select(User).where(User.email == "alex.demo@teamflow.app"))
             ).scalar_one_or_none()
             if teammate is None:
                 teammate = User(
-                    email="alex.demo@teamflow.local",
+                    email="alex.demo@teamflow.app",
                     name="Alex Rivera",
                     password_hash=hash_password(demo_password),
                 )

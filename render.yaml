@@ -59,6 +59,6 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: DEMO_EMAIL
-        value: demo@teamflow.local
+        value: demo@teamflow.app
       - key: DEMO_PASSWORD
         sync: false
