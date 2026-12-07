@@ -41,7 +41,14 @@ grep -rn "role ==" app/api || echo "no inline role checks"
 `docs/notes/004-rbac.md`: authn vs authz, why one permission layer, why 404 for non-members.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Verification output:
+  - `uv run pytest -q`: `82 passed in 9.28s` (including all 56 parameterized `(4 roles × 14 actions)` PRD matrix tests via `require()`, non-member 404 tests, and single-owner invariant tests).
+  - `uv run ruff check .`: `No issues found`; `uv run mypy app`: `No issues found`.
+  - `Select-String -Path app\api\*.py -Pattern "role =="`: `no inline role checks`.
 - Commits:
-- Known limitations:
+  - `86597c5` Add central permission layer for project roles
+  - `7003d52` Add project create, read, update and delete
+  - `ca7db9c` Add member role changes, removal and ownership transfer
+  - `Test every role and action combination` (final step)
+- Known limitations: None.

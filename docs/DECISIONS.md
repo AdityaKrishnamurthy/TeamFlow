@@ -45,4 +45,10 @@
 - **Alternatives considered:** Blocking solely by email (allows account-lockout DoS) or solely by IP (blocks shared NAT users).
 - **Reason:** Scoping by IP + email stops targeted brute-force attacks from an origin without locking out legitimate users on other networks, and hashing the email keeps PII out of Redis keys.
 
+## 2026-12-07 — Central RBAC dependency (`require(Action)`) returning 404 to non-members
+- **Decision:** Enforce all project authorization in `app/permissions.py` via `Action`, `ROLE_PERMISSIONS`, rank helpers (`can_manage_role`, `can_assign_role`), and `require(action)`, returning `404` when the caller is not a member and `403` when their role lacks `action`.
+- **Alternatives considered:** Inline `if role in (...)` checks inside route handlers; returning `403` to non-members.
+- **Reason:** A single permission layer eliminates authorization drift and keeps `app/api/` free of inline role comparisons, while returning `404` to non-members prevents tenant ID enumeration.
+
+
 
