@@ -45,6 +45,25 @@ services:
       retries: 10
       start_period: 3s
 
+  worker:
+    build:
+      context: ./backend
+    command: ["uv", "run", "--no-sync", "arq", "app.worker.WorkerSettings"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://teamflow:teamflow@postgres:5432/teamflow
+      REDIS_URL: redis://redis:6379/0
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: noreply@teamflow.local
+      FRONTEND_URL: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:

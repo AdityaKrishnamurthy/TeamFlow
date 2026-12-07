@@ -8,13 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import Settings, get_settings
 from app.db.redis import create_redis_client
 from app.db.session import create_engine, create_session_factory
+from app.services.outbox_handlers import build_outbox_handlers
 from app.services.outbox_relay import OutboxHandler, relay_once
 
 
 def build_default_handlers(settings: Settings) -> dict[str, OutboxHandler]:
-    """Return the event handler registry (populated with email/pubsub handlers in step 4)."""
-    _ = settings
-    return {}
+    """Return the event handler registry for email delivery and Redis pub/sub."""
+    return build_outbox_handlers(settings)
 
 
 async def relay_outbox_job(ctx: dict[str, Any]) -> int:

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from app.auth.passwords import hash_password
 from app.auth.tokens import create_access_token
@@ -8,6 +9,7 @@ from app.models.enums import OutboxStatus
 from app.models.outbox import OutboxEvent
 from app.models.user import User
 from app.outbox import emit
+from app.services.outbox_handlers import build_outbox_handlers
 from app.services.outbox_relay import relay_once
 from httpx import AsyncClient
 from redis.asyncio import Redis
@@ -272,3 +274,95 @@ async def test_admin_outbox_endpoints_require_admin_email_and_retry_dead_event(
     assert retried.json()["status"] == "pending"
     assert retried.json()["attempts"] == 0
     assert retried.json()["last_error"] is None
+
+
+async def test_email_and_board_changed_handlers_dispatch_properly(
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    created_ids = []
+    sent_messages: list[tuple[str, str, str, str]] = []
+
+    def fake_smtp(
+        *,
+        host: str,
+        port: int,
+        sender: str,
+        recipient: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+    ) -> None:
+        _ = host, port, sender
+        sent_messages.append((recipient, subject, text_body, html_body))
+
+    pubsub = redis_client.pubsub()
+    await pubsub.subscribe("project:11111111-1111-1111-1111-111111111111")
+    await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.5)
+
+    try:
+        async with session_factory() as db:
+            e1 = emit(
+                db,
+                "invitation.created",
+                {
+                    "project_id": "11111111-1111-1111-1111-111111111111",
+                    "project_name": "Study <Assistant>",
+                    "inviter_name": "Aditya",
+                    "role": "member",
+                    "email": "abhiram@example.com",
+                    "accept_url": "http://localhost:3000/invite/secret123",
+                },
+            )
+            e2 = emit(
+                db,
+                "task.assigned",
+                {
+                    "project_id": "11111111-1111-1111-1111-111111111111",
+                    "task_id": "22222222-2222-2222-2222-222222222222",
+                    "project_name": "Study Assistant",
+                    "title": "Build outbox",
+                    "assignee_name": "Abhiram",
+                    "assignee_email": "abhiram@example.com",
+                },
+            )
+            e3 = emit(
+                db,
+                "board.changed",
+                {
+                    "project_id": "11111111-1111-1111-1111-111111111111",
+                    "type": "task.created",
+                    "version": 1,
+                    "actor_id": "33333333-3333-3333-3333-333333333333",
+                    "data": {"id": "22222222-2222-2222-2222-222222222222"},
+                },
+            )
+            await db.commit()
+            created_ids = [e1.id, e2.id, e3.id]
+
+        handlers = build_outbox_handlers(test_settings)
+        with patch("app.services.email._send_smtp_sync", side_effect=fake_smtp):
+            processed = await relay_once(
+                session_factory,
+                handlers=handlers,
+                redis=redis_client,
+            )
+        assert processed == 3
+        assert len(sent_messages) == 2
+        assert sent_messages[0][0] == "abhiram@example.com"
+        assert "Study &lt;Assistant&gt;" in sent_messages[0][3]
+        assert "secret123" in sent_messages[0][2]
+        assert sent_messages[1][1] == "[Study Assistant] Task assigned: Build outbox"
+
+        msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=2.0)
+        assert msg is not None
+        assert '"type": "task.created"' in msg["data"]
+    finally:
+        await pubsub.unsubscribe("project:11111111-1111-1111-1111-111111111111")
+        await pubsub.aclose()
+        if created_ids:
+            async with session_factory() as cleanup:
+                await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(created_ids)))
+                await cleanup.commit()
