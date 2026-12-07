@@ -1,0 +1,149 @@
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Annotated
+
+from fastapi import Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.dependencies import get_current_user
+from app.core.errors import ProblemDetailError
+from app.db.session import get_db
+from app.models.enums import ProjectRole
+from app.models.project import Project, ProjectMember
+from app.models.user import User
+
+
+class Action(StrEnum):
+    """Project-scoped actions enforced by the central permission layer."""
+
+    PROJECT_VIEW = "project:view"
+    PROJECT_UPDATE = "project:update"
+    PROJECT_DELETE = "project:delete"
+    PROJECT_TRANSFER_OWNERSHIP = "project:transfer_ownership"
+    MEMBER_INVITE = "member:invite"
+    MEMBER_MANAGE = "member:manage"
+    TASK_CREATE = "task:create"
+    TASK_EDIT = "task:edit"
+    TASK_MOVE = "task:move"
+    TASK_DELETE = "task:delete"
+    COMMENT_CREATE = "comment:create"
+    COMMENT_EDIT_OWN = "comment:edit_own"
+    COMMENT_DELETE_OWN = "comment:delete_own"
+    COMMENT_DELETE_ANY = "comment:delete_any"
+
+
+ROLE_RANK: dict[ProjectRole, int] = {
+    ProjectRole.VIEWER: 0,
+    ProjectRole.MEMBER: 1,
+    ProjectRole.ADMIN: 2,
+    ProjectRole.OWNER: 3,
+}
+
+_VIEWER_ACTIONS: frozenset[Action] = frozenset(
+    {
+        Action.PROJECT_VIEW,
+    }
+)
+
+_MEMBER_ACTIONS: frozenset[Action] = _VIEWER_ACTIONS | frozenset(
+    {
+        Action.TASK_CREATE,
+        Action.TASK_EDIT,
+        Action.TASK_MOVE,
+        Action.COMMENT_CREATE,
+        Action.COMMENT_EDIT_OWN,
+        Action.COMMENT_DELETE_OWN,
+    }
+)
+
+_ADMIN_ACTIONS: frozenset[Action] = _MEMBER_ACTIONS | frozenset(
+    {
+        Action.TASK_DELETE,
+        Action.COMMENT_DELETE_ANY,
+        Action.MEMBER_INVITE,
+        Action.MEMBER_MANAGE,
+    }
+)
+
+_OWNER_ACTIONS: frozenset[Action] = _ADMIN_ACTIONS | frozenset(
+    {
+        Action.PROJECT_UPDATE,
+        Action.PROJECT_DELETE,
+        Action.PROJECT_TRANSFER_OWNERSHIP,
+    }
+)
+
+ROLE_PERMISSIONS: dict[ProjectRole, frozenset[Action]] = {
+    ProjectRole.VIEWER: _VIEWER_ACTIONS,
+    ProjectRole.MEMBER: _MEMBER_ACTIONS,
+    ProjectRole.ADMIN: _ADMIN_ACTIONS,
+    ProjectRole.OWNER: _OWNER_ACTIONS,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectContext:
+    """Authorized project, membership, and acting user returned by require(action)."""
+
+    project: Project
+    membership: ProjectMember
+    user: User
+
+
+def has_permission(role: ProjectRole, action: Action) -> bool:
+    """Return True if the given project role grants the requested action."""
+    return action in ROLE_PERMISSIONS[role]
+
+
+def can_manage_role(actor_role: ProjectRole, target_role: ProjectRole) -> bool:
+    """Return True if actor_role outranks target_role (strictly below own)."""
+    return ROLE_RANK[target_role] < ROLE_RANK[actor_role]
+
+
+def can_assign_role(actor_role: ProjectRole, new_role: ProjectRole) -> bool:
+    """Return True if actor_role can invite or set a member to new_role."""
+    return new_role != ProjectRole.OWNER and ROLE_RANK[new_role] < ROLE_RANK[actor_role]
+
+
+def require(action: Action) -> Callable[..., Awaitable[ProjectContext]]:
+    """Build a FastAPI dependency that enforces project membership and action RBAC."""
+
+    async def _authorize(
+        project_id: uuid.UUID,
+        current_user: Annotated[User, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> ProjectContext:
+        row = (
+            await db.execute(
+                select(Project, ProjectMember)
+                .join(ProjectMember, ProjectMember.project_id == Project.id)
+                .where(
+                    Project.id == project_id,
+                    ProjectMember.user_id == current_user.id,
+                )
+            )
+        ).one_or_none()
+
+        if row is None:
+            raise ProblemDetailError(
+                status_code=404,
+                title="Project not found",
+                detail="Project not found.",
+                error_type="https://teamflow.dev/problems/project-not-found",
+            )
+
+        project, membership = row
+        if not has_permission(membership.role, action):
+            raise ProblemDetailError(
+                status_code=403,
+                title="Forbidden",
+                detail=f"Role '{membership.role.value}' does not allow '{action.value}'.",
+                error_type="https://teamflow.dev/problems/forbidden",
+            )
+
+        return ProjectContext(project=project, membership=membership, user=current_user)
+
+    return _authorize

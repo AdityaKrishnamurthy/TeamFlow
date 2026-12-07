@@ -41,7 +41,7 @@ grep -rn "role ==" app/api || echo "no inline role checks"
 `docs/notes/004-rbac.md`: authn vs authz, why one permission layer, why 404 for non-members.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:

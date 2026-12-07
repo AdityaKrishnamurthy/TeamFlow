@@ -7,7 +7,7 @@ Run plans in order. One plan at a time. Update status and the plan's completion 
 | 001 | Repository setup, tooling, CI skeleton | Done | — | 1 day |
 | 002 | Database schema and migrations | Done | 001 | 1 day |
 | 003 | Authentication: Argon2, JWT, rotating refresh tokens | Done | 002 | 2 days |
-| 004 | Projects, memberships and the permission layer (RBAC) | Ready | 003 | 1–2 days |
+| 004 | Projects, memberships and the permission layer (RBAC) | In progress | 003 | 1–2 days |
 | 005 | Invitations | Ready | 004 | 1 day |
 | 006 | Tasks, comments, optimistic locking, activity log | Ready | 004 | 2 days |
 | 007 | Search, filtering, cursor pagination, query performance | Ready | 006 | 1–2 days |
