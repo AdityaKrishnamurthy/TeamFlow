@@ -95,6 +95,11 @@
 - **Alternatives considered:** Mocking Postgres/Redis in unit tests; wrapping full auth pages in `<Suspense>` skeletons; leaving default muted-on-muted badge contrast unfixed.
 - **Reason:** Testcontainers + 2-context E2E catch real SQL/WS/mail/drag-and-drop regressions with zero flakes across 10 consecutive runs, Axe prevented subtle WCAG AA contrast regressions, and SSR-first auth cards improved Lighthouse LCP from ~3.7 s to ~760 ms.
 
+## 2026-12-07 — Multi-worker Uvicorn + WeakKeyDictionary Lua caching and `@teamflow.app` demo domain
+- **Decision:** Cache compiled Redis `AsyncScript` handles in `WeakKeyDictionary[Redis, Any]`, configure Docker/Render API runtime for `--workers 4 --no-access-log`, switch demo/seed domains from `.local` to `.app`, and define declarative cloud configs in `render.yaml`, `frontend/vercel.json`, `backend/scripts/reset_demo.py`, and `docs/deploy.md`.
+- **Alternatives considered:** Keeping a single Uvicorn worker; caching `AsyncScript` globally across clients; leaving `.local` test emails that `email-validator` rejects.
+- **Reason:** Scaling to 4 stateless workers + cached Lua scripts raised 50-VU `k6` throughput 2.65x (`123.1 -> 326.2 req/s`) and cut `p95` 4.14x (`370.60 ms -> 89.47 ms`); `WeakKeyDictionary` avoids leaking closed test Redis clients; `.app` passes strict RFC email validation cleanly.
+
 
 
 

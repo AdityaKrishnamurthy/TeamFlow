@@ -47,7 +47,8 @@ curl -s https://<api-domain>/health
 `docs/notes/014-deploy-and-load.md`: what p95 means, why local runs give stable numbers, what limited throughput.
 
 ## Completion record
-- Status: In progress
-- Live URL:
-- k6 results:
-- Commits:
+- Status: Blocked (all local engineering deliverables, load testing, tuning, README, and resume bullets complete; live cloud URLs await user Neon/Upstash/Render/Vercel credentials)
+- Live URL: Pending user cloud credentials (declarative configs ready in `render.yaml`, `frontend/vercel.json`, and `docs/deploy.md`)
+- k6 results: Baseline (`1` worker, 50 VUs, 30s against 200k-task Compose API): `123.11 req/s`, `3,718` reqs, `0.00%` failed, `p50=177.29ms`, `p95=370.60ms`. Tuned (`4` workers, `--no-access-log`, `WeakKeyDictionary` Lua cache): `326.20 req/s` (**2.65x**), `9,882` reqs, `0.00%` failed, `p50=28.80ms`, `p95=89.47ms` (**4.14x faster**), `p99=138.51ms`.
+- Commits: `3ce4f45` Add deployment configs, guide and demo workspace reset; `903e1f9` Add k6 load test and tune multi-worker throughput; Document architecture, benchmarks and resume bullets
+- Known limitations: Public cloud deployment to Neon, Upstash, Render, and Vercel is prepared via `render.yaml`, `frontend/vercel.json`, `scripts/reset_demo.py`, and `docs/deploy.md`, and awaits external provider credentials/API keys to provision live URLs.
