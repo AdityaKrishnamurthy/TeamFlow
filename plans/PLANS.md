@@ -16,7 +16,7 @@ Run plans in order. One plan at a time. Update status and the plan's completion 
 | 010 | API hardening: rate limits, idempotency, errors, logs, metrics | Done | 006 | 1–2 days |
 | 011 | Frontend foundation: auth, projects, members | Done | 005, 010 | 2 days |
 | 012 | Kanban board: drag-and-drop, optimistic UI, live updates | Done | 009, 011 | 3 days |
-| 013 | Test hardening: coverage, Playwright, Lighthouse | In progress | 012 | 1–2 days |
+| 013 | Test hardening: coverage, Playwright, Lighthouse | Done | 012 | 1–2 days |
 | 014 | Deployment, load testing, README and resume bullets | Ready | 013 | 2 days |
 
 Total: about 4 weeks at a learn-while-building pace.

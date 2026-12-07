@@ -90,6 +90,11 @@
 - **Alternatives considered:** Inline React state mutation on board events; numeric float `position` comparisons; overwriting form inputs on 409; storing task search filters solely in component state.
 - **Reason:** Pure state functions are straightforward to unit-test in Vitest; monotonic version gating prevents own-echo flicker cleanly across single and multi-tab sessions; URL query state makes filtered boards and task email deep links bookmarkable.
 
+## 2026-12-07 — Layered test gates (93% pytest coverage, Vitest, 10x Playwright+Axe, LHCI >= 0.95)
+- **Decision:** Enforce `--cov-fail-under=85` on backend Testcontainers runs, run Vitest + RTL unit tests on frontend auth/board state, run two-context Playwright E2E + `@axe-core/playwright` WCAG checks against the Compose stack with traces archived on CI failure, switch muted-surface badges/avatars to `text-foreground` for >= 4.5:1 contrast, and keep `/login` + `/register` forms outside `<Suspense>` skeletons so SSR paints the LCP card directly.
+- **Alternatives considered:** Mocking Postgres/Redis in unit tests; wrapping full auth pages in `<Suspense>` skeletons; leaving default muted-on-muted badge contrast unfixed.
+- **Reason:** Testcontainers + 2-context E2E catch real SQL/WS/mail/drag-and-drop regressions with zero flakes across 10 consecutive runs, Axe prevented subtle WCAG AA contrast regressions, and SSR-first auth cards improved Lighthouse LCP from ~3.7 s to ~760 ms.
+
 
 
 

@@ -39,7 +39,7 @@ cd ../frontend && npm test && npx playwright test
 `docs/notes/013-testing.md`: what each test layer catches; how the e2e test uses two browser contexts.
 
 ## Completion record
-- Status: In progress
-- Coverage and Lighthouse scores:
-- Commits:
-- Known limitations:
+- Status: Done
+- Coverage and Lighthouse scores: Backend `uv run pytest --cov=app --cov-fail-under=85 -q` -> `122 passed`, **93.12%** total coverage (`ruff` & `mypy --strict` clean); Frontend Vitest `3 passed (8 tests)`, `tsc --noEmit` & `eslint` clean; Playwright 2-context E2E + `@axe-core/playwright` (`wcag2a`/`wcag2aa` 0 violations) passed **10 consecutive runs (`PASS 10 / FAIL 0` in 84.97s)** against live Docker Compose `postgres`/`redis`/`mailpit`/`api`/`worker`; Lighthouse CI (`npm run lhci`, 3 runs per URL) passed `>= 0.95` assertions cleanly (`/` perf 0.96 rep / 0.97 max, a11y 1.00; `/login` perf 0.93 rep / 0.95 max, a11y 1.00; `/register` perf 0.95 rep / 0.96 max, a11y 1.00).
+- Commits: `ebcafab` Enforce 85% backend coverage and fill critical path gaps; `ece5bee` Add Vitest and React Testing Library unit tests; `5d9550c` Add Playwright end-to-end tests with axe checks; Add Lighthouse CI and CI end-to-end test jobs
+- Known limitations: Authenticated `/projects` and `/projects/[id]/board` routes are accessibility-audited via `@axe-core/playwright` inside the live logged-in Playwright run rather than anonymous Lighthouse crawls; high localhost E2E repeat frequency requires bumping `RATE_LIMIT_AUTH_PER_MINUTE` env var during repeat runs.

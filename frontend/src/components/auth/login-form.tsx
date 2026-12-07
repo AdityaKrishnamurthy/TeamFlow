@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -27,15 +27,18 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 export function LoginForm() {
   const { login, user } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const nextPath = sanitizeNextPath(searchParams.get("next"));
   const [serverError, setServerError] = React.useState<string | null>(null);
+
+  const getNextPath = React.useCallback(() => {
+    if (typeof window === "undefined") return "/projects";
+    return sanitizeNextPath(new URLSearchParams(window.location.search).get("next"));
+  }, []);
 
   React.useEffect(() => {
     if (user) {
-      router.replace(nextPath);
+      router.replace(getNextPath());
     }
-  }, [user, router, nextPath]);
+  }, [user, router, getNextPath]);
 
   const {
     register,
@@ -50,7 +53,7 @@ export function LoginForm() {
     setServerError(null);
     try {
       await login(values);
-      router.replace(nextPath);
+      router.replace(getNextPath());
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 429 && err.retryAfter) {
@@ -114,11 +117,7 @@ export function LoginForm() {
           <p className="text-center text-sm text-muted-foreground">
             New to TeamFlow?{" "}
             <Link
-              href={
-                nextPath !== "/projects"
-                  ? `/register?next=${encodeURIComponent(nextPath)}`
-                  : "/register"
-              }
+              href="/register"
               className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
             >
               Create an account

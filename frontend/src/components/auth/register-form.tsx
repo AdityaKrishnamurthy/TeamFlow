@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -28,15 +28,18 @@ type RegisterFormValues = z.infer<typeof registerSchema>;
 export function RegisterForm() {
   const { register: registerAccount, user } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const nextPath = sanitizeNextPath(searchParams.get("next"));
   const [serverError, setServerError] = React.useState<string | null>(null);
+
+  const getNextPath = React.useCallback(() => {
+    if (typeof window === "undefined") return "/projects";
+    return sanitizeNextPath(new URLSearchParams(window.location.search).get("next"));
+  }, []);
 
   React.useEffect(() => {
     if (user) {
-      router.replace(nextPath);
+      router.replace(getNextPath());
     }
-  }, [user, router, nextPath]);
+  }, [user, router, getNextPath]);
 
   const {
     register,
@@ -51,7 +54,7 @@ export function RegisterForm() {
     setServerError(null);
     try {
       await registerAccount(values);
-      router.replace(nextPath);
+      router.replace(getNextPath());
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.detail);
@@ -125,11 +128,7 @@ export function RegisterForm() {
           <p className="text-center text-sm text-muted-foreground">
             Already have an account?{" "}
             <Link
-              href={
-                nextPath !== "/projects"
-                  ? `/login?next=${encodeURIComponent(nextPath)}`
-                  : "/login"
-              }
+              href="/login"
               className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
             >
               Sign in
