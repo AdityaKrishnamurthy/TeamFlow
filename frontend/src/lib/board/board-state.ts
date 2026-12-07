@@ -14,8 +14,8 @@ export const COLUMN_META: Record<
 > = {
   todo: {
     label: "To Do",
-    badgeClass: "bg-muted text-muted-foreground",
-    dotClass: "bg-slate-400",
+    badgeClass: "bg-muted text-foreground",
+    dotClass: "bg-slate-500",
   },
   in_progress: {
     label: "In Progress",
@@ -37,7 +37,7 @@ export const COLUMN_META: Record<
 export const PRIORITY_META: Record<TaskPriority, { label: string; className: string }> = {
   low: {
     label: "Low",
-    className: "bg-muted text-muted-foreground border-border",
+    className: "bg-muted text-foreground border-border",
   },
   medium: {
     label: "Medium",

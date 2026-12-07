@@ -101,7 +101,7 @@ export function KanbanCardView({
                 "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]",
                 isOverdue
                   ? "bg-destructive/15 font-medium text-destructive"
-                  : "bg-muted text-muted-foreground",
+                  : "bg-muted text-foreground",
               )}
             >
               <CalendarIcon className="size-3" aria-hidden="true" />

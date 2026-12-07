@@ -16,7 +16,7 @@ const ROLE_STYLES: Record<ProjectRole, { label: string; className: string }> = {
   },
   viewer: {
     label: "Viewer",
-    className: "bg-muted text-muted-foreground border-border",
+    className: "bg-muted text-foreground border-border",
   },
 };
 
