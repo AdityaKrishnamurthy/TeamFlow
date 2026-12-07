@@ -65,6 +65,12 @@
 - **Alternatives considered:** `ILIKE '%...%'` with `OFFSET`; pg_trgm only; correlated subqueries per row.
 - **Reason:** Measured on 200k seeded tasks: GIN + composite indexes + keyset cursors + batched hydration cut search p50 from 54.54 ms to 4.69 ms, deep page 500 p50 from 17.65 ms to 0.63 ms (matching page 1), and board queries from 91 SQL statements to constant O(1).
 
+## 2026-12-07 — Transactional outbox with arq worker (`SKIP LOCKED`), 8-attempt backoff, and stdlib SMTP
+- **Decision:** Insert `outbox_events` in the caller's Postgres transaction via `emit()`, relay batches every 1 s in `arq` using `SELECT ... FOR UPDATE SKIP LOCKED` and Redis `outbox:handled:{id}` idempotency markers, retry failures with `min(2^attempts, 300)s + jitter` up to 8 attempts before `dead`, and deliver SMTP via `smtplib.SMTP` in `asyncio.to_thread`.
+- **Alternatives considered:** FastAPI `BackgroundTasks`; direct Redis/SMTP calls inside request handlers; adding an extra async SMTP library.
+- **Reason:** `BackgroundTasks` loses work on crash/restart and dual-writes risk phantom emails on rollback; `SKIP LOCKED` allows safe multi-worker scaling; stdlib `smtplib` keeps dependencies minimal while handling Mailpit cleanly.
+
+
 
 
 

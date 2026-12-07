@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -362,6 +363,61 @@ async def test_email_and_board_changed_handlers_dispatch_properly(
     finally:
         await pubsub.unsubscribe("project:11111111-1111-1111-1111-111111111111")
         await pubsub.aclose()
+        if created_ids:
+            async with session_factory() as cleanup:
+                await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(created_ids)))
+                await cleanup.commit()
+
+
+async def test_two_concurrent_workers_process_each_event_exactly_once(
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    created_ids = []
+    handled_ids: list[str] = []
+
+    try:
+        async with session_factory() as db:
+            events = [emit(db, "test.conc", {"i": i}) for i in range(12)]
+            await db.commit()
+            created_ids = [evt.id for evt in events]
+
+        async def handle_conc(event: OutboxEvent, *, redis: Redis) -> None:
+            _ = redis
+            await asyncio.sleep(0.02)
+            handled_ids.append(str(event.id))
+
+        counts = await asyncio.gather(
+            relay_once(
+                session_factory,
+                handlers={"test.conc": handle_conc},
+                redis=redis_client,
+                batch_size=6,
+            ),
+            relay_once(
+                session_factory,
+                handlers={"test.conc": handle_conc},
+                redis=redis_client,
+                batch_size=6,
+            ),
+        )
+        assert sum(counts) == 12
+        assert len(handled_ids) == 12
+        assert set(handled_ids) == {str(eid) for eid in created_ids}
+
+        async with session_factory() as verify_db:
+            statuses = (
+                (
+                    await verify_db.execute(
+                        select(OutboxEvent.status).where(OutboxEvent.id.in_(created_ids))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert statuses == [OutboxStatus.DONE] * 12
+    finally:
         if created_ids:
             async with session_factory() as cleanup:
                 await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(created_ids)))

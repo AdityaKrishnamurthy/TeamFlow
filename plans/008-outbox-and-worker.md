@@ -43,7 +43,7 @@ cd backend && uv run pytest -q
 `docs/notes/008-outbox.md`: draw the dual-write problem; explain at-least-once delivery and why handlers must be idempotent.
 
 ## Completion record
-- Status: In progress
-- Verification output:
-- Commits:
-- Known limitations:
+- Status: Done
+- Verification output: `uv run ruff format . && uv run ruff check . && uv run mypy app && uv run pytest -q` -> `104 passed in 34.39s`; live Compose `worker` + Mailpit test: stopping worker -> creating `invitation.created` outbox event (Mailpit total 0) -> starting worker -> Mailpit received email (`Subject: You're invited to join Study Assistant on TeamFlow`, `To: mailpit-check@example.com`, total 1) and outbox row marked `done`.
+- Commits: `4572726` Write outbox events in the same transaction as changes; `edb6018` Add outbox relay worker with row-level locking; `15ffe20` Retry failed events with backoff and dead-letter them; `7761a0d` Send invitation and assignment emails from the worker; Test outbox delivery guarantees
+- Known limitations: SMTP authentication (`SMTP_USERNAME`/`SMTP_PASSWORD`) is not configured yet (plain SMTP to Mailpit locally); email templates are simple text/HTML inline strings rather than Jinja templates.
