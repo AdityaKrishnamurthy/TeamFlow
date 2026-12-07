@@ -17,6 +17,7 @@ from app.auth.router import users_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.rate_limiter import RateLimitMiddleware
 from app.core.request_id import RequestIDMiddleware
 from app.db.redis import create_redis_client
 from app.realtime import RealtimeManager
@@ -54,7 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = resolved_settings
     application.state.realtime = RealtimeManager()
     register_exception_handlers(application)
-    # Last added runs outermost, so RequestIDMiddleware wraps RequestLoggingMiddleware.
+    # Last added runs outermost: RequestID -> RequestLogging -> RateLimit.
+    application.add_middleware(RateLimitMiddleware)
     application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(RequestIDMiddleware)
 

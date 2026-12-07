@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     login_fail_limit: int = 5
     login_fail_window_seconds: int = 300
+    rate_limit_auth_per_minute: int = 10
+    rate_limit_write_per_minute: int = 120
+    rate_limit_read_per_minute: int = 600
 
     smtp_host: str = "localhost"
     smtp_port: int = 1025
