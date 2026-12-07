@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     smtp_from: str = "noreply@teamflow.local"
 
     frontend_url: str = "http://localhost:3000"
+    admin_emails: str = ""
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        """Return normalized admin email addresses permitted to manage dead-lettered outbox rows."""
+        return {item.strip().lower() for item in self.admin_emails.split(",") if item.strip()}
 
 
 @lru_cache

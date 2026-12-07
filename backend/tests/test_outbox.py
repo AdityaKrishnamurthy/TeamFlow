@@ -1,9 +1,12 @@
 from datetime import UTC, datetime, timedelta
 
+from app.auth.passwords import hash_password
+from app.auth.tokens import create_access_token
 from app.core.config import Settings
 from app.db.session import create_session_factory
 from app.models.enums import OutboxStatus
 from app.models.outbox import OutboxEvent
+from app.models.user import User
 from app.outbox import emit
 from app.services.outbox_relay import relay_once
 from httpx import AsyncClient
@@ -156,3 +159,116 @@ async def test_relay_once_claims_due_events_and_is_idempotent(
             async with session_factory() as cleanup:
                 await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(created_ids)))
                 await cleanup.commit()
+
+
+async def test_always_failing_handler_backs_off_and_dead_letters_after_8_attempts(
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    event_id = None
+    fake_now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+
+    try:
+        async with session_factory() as db:
+            evt = emit(db, "test.fail", {"x": 1}, available_at=fake_now)
+            await db.commit()
+            event_id = evt.id
+
+        async def always_fail(event: OutboxEvent, *, redis: Redis) -> None:
+            _ = event, redis
+            raise RuntimeError("SMTP connection timed out")
+
+        expected_backoffs = [2, 4, 8, 16, 32, 64, 128]
+        for attempt_idx in range(8):
+            count = await relay_once(
+                session_factory,
+                handlers={"test.fail": always_fail},
+                redis=redis_client,
+                now_fn=lambda ts=fake_now: ts,
+                jitter_fn=lambda _: 0.0,
+            )
+            assert count == 1
+
+            async with session_factory() as db:
+                row = (
+                    await db.execute(select(OutboxEvent).where(OutboxEvent.id == event_id))
+                ).scalar_one()
+                assert row.attempts == attempt_idx + 1
+                assert row.last_error == "RuntimeError: SMTP connection timed out"
+
+                if attempt_idx < 7:
+                    assert row.status == OutboxStatus.PENDING
+                    delay = expected_backoffs[attempt_idx]
+                    assert row.next_attempt_at == fake_now + timedelta(seconds=delay)
+                    # Attempting before backoff expires must claim zero rows.
+                    early = await relay_once(
+                        session_factory,
+                        handlers={"test.fail": always_fail},
+                        redis=redis_client,
+                        now_fn=lambda ts=fake_now, d=delay: ts + timedelta(seconds=d - 1),
+                    )
+                    assert early == 0
+                    fake_now = row.next_attempt_at
+                else:
+                    assert row.status == OutboxStatus.DEAD
+    finally:
+        if event_id is not None:
+            async with session_factory() as cleanup:
+                await cleanup.execute(delete(OutboxEvent).where(OutboxEvent.id == event_id))
+                await cleanup.commit()
+
+
+async def test_admin_outbox_endpoints_require_admin_email_and_retry_dead_event(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    admin_user = User(
+        email="admin@example.com",
+        name="Ops Admin",
+        password_hash=hash_password("strong-password-123"),
+    )
+    regular_user = User(
+        email="regular@example.com",
+        name="Regular User",
+        password_hash=hash_password("strong-password-123"),
+    )
+    db_session.add_all([admin_user, regular_user])
+    await db_session.flush()
+
+    dead_evt = OutboxEvent(
+        event_type="invitation.created",
+        payload={"email": "invitee@example.com"},
+        status=OutboxStatus.DEAD,
+        attempts=8,
+        last_error="SMTP 550",
+    )
+    db_session.add(dead_evt)
+    await db_session.commit()
+
+    admin_token, _ = create_access_token(admin_user.id, test_settings)
+    regular_token, _ = create_access_token(regular_user.id, test_settings)
+
+    assert (
+        await client.get(
+            "/admin/outbox?status=dead",
+            headers={"Authorization": f"Bearer {regular_token}"},
+        )
+    ).status_code == 403
+
+    listed = await client.get(
+        "/admin/outbox?status=dead",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert listed.status_code == 200
+    assert any(item["id"] == str(dead_evt.id) for item in listed.json())
+
+    retried = await client.post(
+        f"/admin/outbox/{dead_evt.id}/retry",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "pending"
+    assert retried.json()["attempts"] == 0
+    assert retried.json()["last_error"] is None

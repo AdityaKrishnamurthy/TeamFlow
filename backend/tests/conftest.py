@@ -97,6 +97,7 @@ def test_settings(postgres_url: str, redis_url: str) -> Settings:
         access_token_expire_minutes=15,
         refresh_token_expire_days=7,
         cookie_secure=True,
+        admin_emails="admin@example.com",
     )
 
 
