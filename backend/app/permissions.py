@@ -108,6 +108,11 @@ def can_assign_role(actor_role: ProjectRole, new_role: ProjectRole) -> bool:
     return new_role != ProjectRole.OWNER and ROLE_RANK[new_role] < ROLE_RANK[actor_role]
 
 
+def can_leave_project(role: ProjectRole) -> bool:
+    """Return True if a member with the given role can leave without transferring ownership."""
+    return role != ProjectRole.OWNER
+
+
 def require(action: Action) -> Callable[..., Awaitable[ProjectContext]]:
     """Build a FastAPI dependency that enforces project membership and action RBAC."""
 

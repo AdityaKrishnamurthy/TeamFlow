@@ -50,3 +50,25 @@ class ProjectResponse(BaseModel):
     role: ProjectRole
     created_at: datetime
     updated_at: datetime
+
+
+class MemberResponse(BaseModel):
+    """Project member record joined with user identity."""
+
+    user_id: uuid.UUID
+    email: str
+    name: str
+    role: ProjectRole
+    joined_at: datetime
+
+
+class MemberRoleUpdateRequest(BaseModel):
+    """Payload for changing a project member's role."""
+
+    role: ProjectRole
+
+
+class TransferOwnershipRequest(BaseModel):
+    """Payload for transferring project ownership to another member."""
+
+    new_owner_id: uuid.UUID

@@ -146,3 +146,148 @@ async def test_project_crud_and_non_member_404(
             headers={"Authorization": f"Bearer {owner_token}"},
         )
     ).status_code == 404
+
+
+async def test_membership_management_and_single_owner_invariant(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    owner, owner_token = await _create_user_with_token(
+        db_session, test_settings, email="mem-owner@example.com", name="Owner"
+    )
+    admin, admin_token = await _create_user_with_token(
+        db_session, test_settings, email="mem-admin@example.com", name="Admin"
+    )
+    member, member_token = await _create_user_with_token(
+        db_session, test_settings, email="mem-member@example.com", name="Member"
+    )
+    viewer, _ = await _create_user_with_token(
+        db_session, test_settings, email="mem-viewer@example.com", name="Viewer"
+    )
+    outsider, _ = await _create_user_with_token(
+        db_session, test_settings, email="mem-out@example.com", name="Outsider"
+    )
+
+    proj_resp = await client.post(
+        "/projects",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"name": "RBAC Team"},
+    )
+    project_id = proj_resp.json()["id"]
+
+    db_session.add_all(
+        [
+            ProjectMember(project_id=project_id, user_id=admin.id, role=ProjectRole.ADMIN),
+            ProjectMember(project_id=project_id, user_id=member.id, role=ProjectRole.MEMBER),
+            ProjectMember(project_id=project_id, user_id=viewer.id, role=ProjectRole.VIEWER),
+        ]
+    )
+    await db_session.commit()
+
+    members_resp = await client.get(
+        f"/projects/{project_id}/members",
+        headers={"Authorization": f"Bearer {member_token}"},
+    )
+    assert members_resp.status_code == 200
+    assert [m["role"] for m in members_resp.json()] == ["owner", "admin", "member", "viewer"]
+
+    # Admin cannot change owner or promote member to owner/admin.
+    assert (
+        await client.patch(
+            f"/projects/{project_id}/members/{owner.id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"role": "viewer"},
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"/projects/{project_id}/members/{member.id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"role": "owner"},
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"/projects/{project_id}/members/{member.id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"role": "admin"},
+        )
+    ).status_code == 403
+
+    # Admin can demote member -> viewer and remove viewer.
+    demote = await client.patch(
+        f"/projects/{project_id}/members/{member.id}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"role": "viewer"},
+    )
+    assert demote.status_code == 200
+    assert demote.json()["role"] == "viewer"
+
+    remove_viewer = await client.delete(
+        f"/projects/{project_id}/members/{viewer.id}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert remove_viewer.status_code == 204
+
+    # Owner cannot leave before transferring ownership.
+    owner_leave = await client.post(
+        f"/projects/{project_id}/leave",
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert owner_leave.status_code == 409
+
+    # Non-owner cannot transfer ownership; transfer to non-member fails with 422.
+    assert (
+        await client.post(
+            f"/projects/{project_id}/transfer-ownership",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"new_owner_id": str(admin.id)},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{project_id}/transfer-ownership",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={"new_owner_id": str(outsider.id)},
+        )
+    ).status_code == 422
+
+    # Transfer ownership to admin; single-owner invariant holds.
+    transfer = await client.post(
+        f"/projects/{project_id}/transfer-ownership",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"new_owner_id": str(admin.id)},
+    )
+    assert transfer.status_code == 200
+    assert transfer.json()["owner_id"] == str(admin.id)
+    assert transfer.json()["role"] == "admin"
+
+    owners = (
+        (
+            await db_session.execute(
+                select(ProjectMember).where(
+                    ProjectMember.project_id == project_id,
+                    ProjectMember.role == ProjectRole.OWNER,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(owners) == 1
+    assert owners[0].user_id == admin.id
+
+    # Former owner is now admin and can leave.
+    assert (
+        await client.post(
+            f"/projects/{project_id}/leave",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+    ).status_code == 204
+    assert (
+        await client.get(
+            f"/projects/{project_id}",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+    ).status_code == 404
