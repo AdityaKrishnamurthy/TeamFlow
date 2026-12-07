@@ -85,7 +85,7 @@ async def seed_database(*, force: bool = False) -> None:
             user_records = [
                 (
                     uid,
-                    f"seeduser{idx}@teamflow.local",
+                    f"seeduser{idx}@teamflow.app",
                     fake.name(),
                     shared_hash,
                     base_time + timedelta(minutes=idx),

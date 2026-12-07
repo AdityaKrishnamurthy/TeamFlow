@@ -181,3 +181,22 @@ Execution Time: 0.031 ms
 
 ### Q5: Board page (50 tasks + assignee + comment counts, batched hydration)
 - **p50:** `3.44 ms` | **p95:** `20.29 ms` | **SQL queries:** `3` (`tasks` + `users WHERE id IN (...)` + `comments GROUP BY task_id`)
+
+---
+
+## End-to-End API Load Test (`k6`, 50 VUs, 30 s Mixed Workload)
+
+Workload (`loadtest/board.js`) against `Flagship Scale Project` (50,000 project tasks inside a 200,000-task PostgreSQL 16 database, running in Docker Compose):
+- **60%** `GET /projects/{id}/tasks?sort=position&limit=50`
+- **20%** `GET /projects/{id}/tasks?q=migration&limit=20`
+- **10%** `GET /projects/{id}/tasks?priority=urgent&limit=50`
+- **10%** `POST /projects/{id}/tasks` with `Idempotency-Key`
+- **Stages:** `5 s -> 20 VUs`, `20 s -> 50 VUs`, `5 s -> 0 VUs` (`sleep(0.05)` think time, read/write limits raised to `1,000,000/min` locally so DB/Python saturation is measured rather than the token bucket)
+
+| Configuration | Throughput | Requests | Error Rate | p50 | p90 | p95 | p99 | Max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline (`1` Uvicorn worker, per-req Lua registration) | `123.11 req/s` | `3,718` | `0.00%` | `177.29 ms` | `285.39 ms` | `370.60 ms` | — | `899.79 ms` |
+| Tuned (`4` Uvicorn workers, `--no-access-log`, cached Lua script) | **`326.20 req/s`** (**2.65×**) | `9,882` | `0.00%` | **`28.80 ms`** (**6.16×**) | `71.81 ms` | **`89.47 ms`** (**4.14×**) | `138.51 ms` | `240.52 ms` |
+
+**Diagnosis & Bottleneck Fix:** SQL queries already ran in `< 5 ms`, so single-process Python CPU/event-loop queueing across 50 concurrent JSON serializations (~23 KB/response) plus redundant Uvicorn stdout formatting and per-request Redis `register_script` instantiation saturated one core (`p95 = 370.60 ms`, failing the `< 250 ms` SLO). Caching the registered Redis `AsyncScript` in `WeakKeyDictionary` (`backend/app/core/rate_limiter.py`) and scaling to 4 stateless Uvicorn worker processes with `--no-access-log` cut `p95` by **75.9%** (`370.60 ms -> 89.47 ms`) and boosted throughput **2.65×** (`123.11 -> 326.20 req/s`) with zero errors.
+

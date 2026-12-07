@@ -3,6 +3,8 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from typing import Any
+from weakref import WeakKeyDictionary
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -112,6 +114,9 @@ def _select_bucket(
     return f"rl:read:{identity}", settings.rate_limit_read_per_minute
 
 
+_SCRIPT_CACHE: WeakKeyDictionary[Redis, Any] = WeakKeyDictionary()
+
+
 async def consume_token_bucket(
     redis: Redis,
     *,
@@ -124,7 +129,10 @@ async def consume_token_bucket(
     refill_rate = capacity / float(window_seconds)
     ttl = max(window_seconds * 2, 120)
     current_ts = time.time() if now is None else now
-    script = redis.register_script(_TOKEN_BUCKET_LUA)
+    script = _SCRIPT_CACHE.get(redis)
+    if script is None:
+        script = redis.register_script(_TOKEN_BUCKET_LUA)
+        _SCRIPT_CACHE[redis] = script
     raw = await script(
         keys=[key],
         args=[capacity, refill_rate, current_ts, 1, ttl],
