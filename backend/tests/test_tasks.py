@@ -398,3 +398,47 @@ async def test_task_move_fractional_positions_and_1000_gap_splits(
         moving,
         uuid.UUID(id_b),
     ]
+
+
+async def test_full_text_search_stems_words_and_ranks_title_above_description(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    project_id, users = await _setup_project_users(client, db_session, test_settings, prefix="fts")
+    member_token = users["member"][1]
+
+    desc_match = (
+        await client.post(
+            f"/projects/{project_id}/tasks",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={
+                "title": "Database cleanup",
+                "description": "Make sure the background worker can run smoothly.",
+            },
+        )
+    ).json()["id"]
+    title_match = (
+        await client.post(
+            f"/projects/{project_id}/tasks",
+            headers={"Authorization": f"Bearer {member_token}"},
+            json={
+                "title": "Run migration profiler",
+                "description": "Measure execution timing.",
+            },
+        )
+    ).json()["id"]
+    await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={"title": "Unrelated styling tweak", "description": "Adjust button padding."},
+    )
+
+    resp = await client.get(
+        f"/projects/{project_id}/tasks",
+        headers={"Authorization": f"Bearer {member_token}"},
+        params={"q": "running"},
+    )
+    assert resp.status_code == 200
+    returned_ids = [t["id"] for t in resp.json()["items"]]
+    assert returned_ids == [title_match, desc_match]

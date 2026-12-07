@@ -61,9 +61,9 @@ async def list_tasks_endpoint(
     assignee: Annotated[uuid.UUID | None, Query()] = None,
     priority: Annotated[TaskPriority | None, Query()] = None,
     sort: Annotated[
-        Literal["position", "created_at", "due_date", "priority", "relevance"],
+        Literal["position", "created_at", "due_date", "priority", "relevance"] | None,
         Query(),
-    ] = "position",
+    ] = None,
     cursor: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> TaskPageResponse:

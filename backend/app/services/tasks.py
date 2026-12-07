@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, NoReturn
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemDetailError
@@ -141,11 +141,11 @@ async def list_tasks(
     status: TaskStatus | None = None,
     assignee_id: uuid.UUID | None = None,
     priority: TaskPriority | None = None,
-    sort: str = "position",
+    sort: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
 ) -> tuple[list[Task], str | None]:
-    """Baseline task listing using ILIKE search and OFFSET pagination."""
+    """List tasks with Postgres full-text search, filters, and ranking."""
     offset = 0
     if cursor is not None:
         try:
@@ -158,10 +158,14 @@ async def list_tasks(
                 error_type="https://teamflow.dev/problems/invalid-cursor",
             ) from exc
 
+    cleaned_q = q.strip() if q is not None else ""
+    effective_sort = sort or ("relevance" if cleaned_q else "position")
+
     stmt = select(Task).where(Task.project_id == project_id)
-    if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(or_(Task.title.ilike(pattern), Task.description.ilike(pattern)))
+    tsquery = None
+    if cleaned_q:
+        tsquery = func.websearch_to_tsquery("english", cleaned_q)
+        stmt = stmt.where(Task.search_vector.op("@@")(tsquery))
     if status is not None:
         stmt = stmt.where(Task.status == status)
     if assignee_id is not None:
@@ -169,11 +173,14 @@ async def list_tasks(
     if priority is not None:
         stmt = stmt.where(Task.priority == priority)
 
-    if sort == "created_at":
+    if effective_sort == "relevance" and tsquery is not None:
+        rank = func.ts_rank(Task.search_vector, tsquery)
+        stmt = stmt.order_by(rank.desc(), Task.id.desc())
+    elif effective_sort == "created_at":
         stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
-    elif sort == "due_date":
+    elif effective_sort == "due_date":
         stmt = stmt.order_by(Task.due_date.asc().nulls_last(), Task.id.asc())
-    elif sort == "priority":
+    elif effective_sort == "priority":
         stmt = stmt.order_by(Task.priority.desc(), Task.position.asc(), Task.id.asc())
     else:
         stmt = stmt.order_by(Task.status.asc(), Task.position.asc(), Task.id.asc())
