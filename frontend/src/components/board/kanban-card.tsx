@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CalendarIcon, MessageSquareIcon } from "lucide-react";
+import { CalendarIcon, GripVerticalIcon, MessageSquareIcon } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -14,18 +14,22 @@ interface KanbanCardViewProps {
   task: Task;
   isSelected?: boolean;
   isDragging?: boolean;
+  canEdit?: boolean;
   referenceTimeMs?: number;
   onOpen?: (taskId: string) => void;
-  dragHandleProps?: React.HTMLAttributes<HTMLElement>;
+  dragHandleAttributes?: React.HTMLAttributes<HTMLElement>;
+  dragHandleListeners?: Record<string, unknown>;
 }
 
 export function KanbanCardView({
   task,
   isSelected = false,
   isDragging = false,
+  canEdit = false,
   referenceTimeMs,
   onOpen,
-  dragHandleProps,
+  dragHandleAttributes,
+  dragHandleListeners,
 }: KanbanCardViewProps) {
   const priorityStyle = PRIORITY_META[task.priority];
   const dueDateObj = task.due_date ? new Date(task.due_date) : null;
@@ -35,31 +39,54 @@ export function KanbanCardView({
     task.status !== "done" &&
     dueDateObj.getTime() < referenceTimeMs;
 
+  const pointerListeners = canEdit && dragHandleListeners
+    ? {
+        onPointerDown: dragHandleListeners.onPointerDown as React.PointerEventHandler<HTMLElement> | undefined,
+        onMouseDown: dragHandleListeners.onMouseDown as React.MouseEventHandler<HTMLElement> | undefined,
+        onTouchStart: dragHandleListeners.onTouchStart as React.TouchEventHandler<HTMLElement> | undefined,
+      }
+    : undefined;
+
   return (
     <div
       data-testid={`task-card-${task.id}`}
       data-task-id={task.id}
-      {...dragHandleProps}
+      {...pointerListeners}
       className={cn(
-        "group relative flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-left text-card-foreground shadow-xs transition-shadow select-none hover:border-ring/50 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-ring",
+        "group relative flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-left text-card-foreground shadow-xs transition-shadow select-none hover:border-ring/50 hover:shadow-sm",
+        canEdit && "cursor-grab active:cursor-grabbing",
         isSelected && "ring-2 ring-primary",
-        isDragging && "rotate-1 opacity-90 shadow-lg ring-2 ring-primary/60",
+        isDragging && "opacity-40 shadow-md ring-2 ring-primary/50",
       )}
       onClick={() => {
         onOpen?.(task.id);
       }}
-      onKeyDown={(e) => {
-        dragHandleProps?.onKeyDown?.(e);
-        if (!e.defaultPrevented && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onOpen?.(task.id);
-        }
-      }}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="line-clamp-2 text-sm leading-snug font-medium">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen?.(task.id);
+          }}
+          className="line-clamp-2 flex-1 rounded text-left text-sm leading-snug font-medium focus-visible:outline-2 focus-visible:outline-ring"
+        >
           {task.title}
-        </span>
+        </button>
+
+        {canEdit && dragHandleAttributes && (
+          <button
+            type="button"
+            aria-label={`Reorder or move ${task.title}`}
+            title="Drag or press Space to move card"
+            onClick={(e) => e.stopPropagation()}
+            {...dragHandleAttributes}
+            {...dragHandleListeners}
+            className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <GripVerticalIcon className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
