@@ -24,3 +24,14 @@
 - **Decision:** Scaffold `frontend/` with Next.js App Router, strict TypeScript, Tailwind CSS v4, and shadcn/ui (`base-nova` preset).
 - **Alternatives considered:** Vite + React Router, or hand-rolled CSS components.
 - **Reason:** App Router integrates routing, server/client boundaries, and production builds cleanly, while shadcn/ui copies accessible primitives into `src/components/ui` for full control over styling and React 19 compatibility.
+
+## 2026-12-07 — Enforce case-insensitive email uniqueness and pending-invite uniqueness in PostgreSQL
+- **Decision:** Use a functional unique index `uq_users_email_lower` on `lower(email)` and a partial unique index `uq_invitations_pending_project_email` on `(project_id, lower(email)) WHERE accepted_at IS NULL`.
+- **Alternatives considered:** Plain `UNIQUE(email)` relying solely on application-level `.lower()`; storing a `status` column on invitations without a partial unique index.
+- **Reason:** Functional and partial indexes enforce invariants directly in Postgres under concurrent writes while still allowing users who left a project to be re-invited later.
+
+## 2026-12-07 — Test isolation via Testcontainers Postgres + per-test savepoint rollback
+- **Decision:** Start one PostgreSQL 16 container per pytest session, apply Alembic migrations once, and wrap each test's `AsyncSession` in an outer transaction rolled back via `join_transaction_mode="create_savepoint"`.
+- **Alternatives considered:** SQLite in-memory tests, or truncating all tables after every test.
+- **Reason:** SQLite diverges from Postgres (`JSONB`, partial indexes, `tsvector`, `SKIP LOCKED`), while per-test rollback avoids the overhead of recreating or truncating tables between tests.
+

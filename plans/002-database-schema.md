@@ -56,7 +56,15 @@ uv run pytest -q && uv run mypy app
 `docs/notes/002-schema.md`: why UUIDs, why a join table for members, what each `ON DELETE` choice means, why `version` exists, why tests use real Postgres.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Verification output:
+  - `uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head`: succeeded cleanly from empty DB through `5c77993e3df2` and `e906f68de7b3`, downgraded to base, and re-upgraded to head.
+  - `uv run pytest -q`: `8 passed in 3.65s` against Testcontainers `postgres:16-alpine` (health, round-trip across all 10 tables, project delete cascade, assignee `ON DELETE SET NULL`, duplicate membership rejection, partial unique invite index, case-insensitive email uniqueness, idempotency unique key).
+  - `uv run ruff check .` and `uv run mypy app`: clean, 0 issues.
 - Commits:
-- Known limitations:
+  - `9f42bb5` Configure async SQLAlchemy and Alembic
+  - `1f7421f` Add initial schema for users, projects, tasks and comments
+  - `9f22c66` Add schema for invitations, activity, outbox and idempotency
+  - `7d3a2e0` Run tests against a real Postgres with Testcontainers
+  - `Document the database schema` (final step)
+- Known limitations: None. Full-text `search_vector` GIN index is intentionally deferred to Plan 007 for measured baseline comparison.
