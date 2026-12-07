@@ -10,13 +10,14 @@ Environment: Docker Desktop PostgreSQL 16 (`postgres:16-alpine`) on Windows loca
 
 ## Summary (Before vs After Indexing)
 
-| Query | Baseline p50 | After p50 | Speedup / Change | Plan Change |
+| Query | Baseline p50 | After p50 | Speedup | Plan Change |
 |---|---:|---:|---:|---|
-| Q1: Search `q='running'` | 54.54 ms | _pending Step 3_ | — | Parallel Seq Scan (`ILIKE`) → GIN index scan |
-| Q2: Filter `priority='urgent'` sorted by `position` | 7.60 ms | _pending Step 4_ | — | Parallel Seq Scan + Sort → composite index |
-| Q3: Filter `assignee_id` newest-first | 4.67 ms | _pending Step 4_ | — | BitmapAnd + Sort → composite index |
-| Q4: Page 500 pagination (`limit=20`, row 10,000) | 17.65 ms | _pending Step 4_ | — | `OFFSET 10000` Seq Scan + Sort → keyset cursor |
-| Q5: Board page (50 tasks + assignee + comment counts) | 67.65 ms (91 SQL) | _pending Step 4_ | — | N+1 loop → 3 batched SQL queries |
+| Q1: Search `q='running'` | 54.54 ms | 4.69 ms | **11.6×** | Parallel Seq Scan (`ILIKE`) → GIN Bitmap Index Scan (`ix_tasks_search_vector`) |
+| Q2: Filter `priority='urgent'` sorted by `position` | 7.60 ms | 0.66 ms | **11.5×** | Parallel Seq Scan + Sort → Index Scan (`ix_tasks_project_priority_position`, 9 buffers) |
+| Q3: Filter `assignee_id` newest-first | 4.67 ms | 0.57 ms | **8.2×** | BitmapAnd + Sort → Index Scan (`ix_tasks_project_assignee_created_at`, 15 buffers) |
+| Q4: Page 500 pagination (`limit=20`, row 10,000) | 17.65 ms | 0.63 ms | **28.0×** | `OFFSET 10000` Seq Scan + Sort → Index Scan (`ix_tasks_project_created_at_id`, 5 buffers) |
+| Q4a: Page 1 pagination (keyset reference) | — | 0.63 ms | **1.0× vs Page 500** | Index Scan (`ix_tasks_project_created_at_id`, 5 buffers — identical to Page 500) |
+| Q5: Board page (50 tasks + assignee + comment counts) | 67.65 ms (91 SQL) | 3.44 ms (3 SQL) | **19.7×** | N+1 per-task loop → 3 batched SQL queries (`selectinload` + `GROUP BY`) |
 
 ---
 
@@ -111,3 +112,72 @@ Execution Time: 16.661 ms
 ### Q5: Board page (50 tasks + assignee + comment counts, N+1)
 - **p50:** `67.65 ms` | **p95:** `90.68 ms` | **SQL queries:** `91`
 - Sequential per-task queries (`1` task page + `40` assignee lookups + `50` comment `COUNT(*)` queries).
+
+---
+
+## After Optimization (`--phase after`: GIN full-text, composite indexes, keyset cursor, batched hydration)
+
+### Q1: Search `q='running'` (`search_vector @@ websearch_to_tsquery` + GIN + `ts_rank`)
+- **p50:** `4.69 ms` | **p95:** `5.31 ms` | **SQL queries:** `1`
+```text
+Limit  (cost=5107.21..5107.26 rows=20 width=55) (actual time=3.016..3.019 rows=20 loops=1)
+  Buffers: shared hit=1407
+  ->  Sort  (cost=5107.21..5110.17 rows=1187 width=55) (actual time=3.015..3.017 rows=20 loops=1)
+        Sort Key: (ts_rank(search_vector, '''run'''::tsquery)) DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 28kB
+        Buffers: shared hit=1407
+        ->  Bitmap Heap Scan on tasks  (cost=1653.11..5075.62 rows=1187 width=55) (actual time=2.138..2.878 rows=1200 loops=1)
+              Recheck Cond: ((search_vector @@ '''run'''::tsquery) AND (project_id = 'bf8b1630-7c30-448d-a8ca-f93c22203a8b'::uuid))
+              Heap Blocks: exact=1097
+              Buffers: shared hit=1407
+              ->  BitmapAnd  (cost=1653.11..1653.11 rows=1187 width=0) (actual time=2.032..2.033 rows=0 loops=1)
+                    Buffers: shared hit=310
+                    ->  Bitmap Index Scan on ix_tasks_search_vector  (cost=0.00..40.40 rows=4693 width=0) (actual time=0.647..0.647 rows=4800 loops=1)
+                          Index Cond: (search_vector @@ '''run'''::tsquery)
+                          Buffers: shared hit=6
+                    ->  Bitmap Index Scan on ix_tasks_project_status_position  (cost=0.00..1611.87 rows=50593 width=0) (actual time=1.218..1.218 rows=50000 loops=1)
+                          Index Cond: (project_id = 'bf8b1630-7c30-448d-a8ca-f93c22203a8b'::uuid)
+                          Buffers: shared hit=304
+Planning Time: 0.168 ms
+Execution Time: 3.064 ms
+```
+
+### Q2: Filter `priority='urgent'` ordered by `position` (`ix_tasks_project_priority_position`)
+- **p50:** `0.66 ms` | **p95:** `0.85 ms` | **SQL queries:** `1`
+```text
+Limit  (cost=0.42..49.73 rows=20 width=57) (actual time=0.013..0.018 rows=20 loops=1)
+  Buffers: shared hit=9
+  ->  Index Scan using ix_tasks_project_priority_position on tasks  (cost=0.42..31462.28 rows=12760 width=57) (actual time=0.012..0.016 rows=20 loops=1)
+        Index Cond: ((project_id = 'bf8b1630-7c30-448d-a8ca-f93c22203a8b'::uuid) AND (priority = 'urgent'::task_priority))
+        Buffers: shared hit=9
+Planning Time: 0.057 ms
+Execution Time: 0.032 ms
+```
+
+### Q3: Filter `assignee_id` newest-first (`ix_tasks_project_assignee_created_at`)
+- **p50:** `0.57 ms` | **p95:** `0.80 ms` | **SQL queries:** `1`
+```text
+Limit  (cost=0.42..73.88 rows=20 width=59) (actual time=0.013..0.020 rows=20 loops=1)
+  Buffers: shared hit=15
+  ->  Index Scan using ix_tasks_project_assignee_created_at on tasks  (cost=0.42..5307.80 rows=1445 width=59) (actual time=0.012..0.018 rows=20 loops=1)
+        Index Cond: ((project_id = 'bf8b1630-7c30-448d-a8ca-f93c22203a8b'::uuid) AND (assignee_id = '890cd087-7412-4d7d-aa18-1d910af4c770'::uuid))
+        Buffers: shared hit=15
+Planning Time: 0.076 ms
+Execution Time: 0.032 ms
+```
+
+### Q4a & Q4: Page 1 vs Page 500 with keyset cursor (`ix_tasks_project_created_at_id`)
+- **Page 1 p50:** `0.63 ms` | **p95:** `1.69 ms` | **DB exec:** `0.027 ms` | **Buffers:** `5`
+- **Page 500 p50:** `0.63 ms` | **p95:** `0.79 ms` | **DB exec:** `0.031 ms` | **Buffers:** `5`
+```text
+Limit  (cost=0.42..53.38 rows=20 width=59) (actual time=0.013..0.017 rows=20 loops=1)
+  Buffers: shared hit=5
+  ->  Index Scan using ix_tasks_project_created_at_id on tasks  (cost=0.42..27322.87 rows=10318 width=59) (actual time=0.012..0.015 rows=20 loops=1)
+        Index Cond: ((project_id = 'bf8b1630-7c30-448d-a8ca-f93c22203a8b'::uuid) AND (ROW(created_at, id) < ROW('2026-01-01 23:06:40+00'::timestamp with time zone, 'b4f33bc2-6654-49f0-af0b-161d41bb7428'::uuid)))
+        Buffers: shared hit=5
+Planning Time: 0.059 ms
+Execution Time: 0.031 ms
+```
+
+### Q5: Board page (50 tasks + assignee + comment counts, batched hydration)
+- **p50:** `3.44 ms` | **p95:** `20.29 ms` | **SQL queries:** `3` (`tasks` + `users WHERE id IN (...)` + `comments GROUP BY task_id`)

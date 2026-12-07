@@ -45,7 +45,19 @@ cd backend && uv run python scripts/seed_large.py && uv run pytest -q
 `docs/notes/007-performance.md`: why OFFSET gets slow, how GIN works at a high level, how to read EXPLAIN output.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Before/after numbers:
+  - Seeded 200 users, 50 projects, 200,000 tasks, 500,000 comments in 31.02s (`scripts/seed_large.py`).
+  - Q1 (`q='running'`): `54.54 ms` p50 (Parallel Seq Scan, 5,928 buffers) → `4.69 ms` p50 (GIN Bitmap Index Scan, 1,407 buffers) — **11.6× faster**.
+  - Q2 (`priority='urgent'`): `7.60 ms` p50 (Parallel Seq Scan + Sort) → `0.66 ms` p50 (Index Scan `ix_tasks_project_priority_position`, 9 buffers) — **11.5× faster**.
+  - Q3 (`assignee_id`): `4.67 ms` p50 (BitmapAnd + Sort) → `0.57 ms` p50 (Index Scan `ix_tasks_project_assignee_created_at`, 15 buffers) — **8.2× faster**.
+  - Q4 (Page 500, row 10,000): `17.65 ms` p50 (`OFFSET 10000`) → `0.63 ms` p50 (`ix_tasks_project_created_at_id`, 5 buffers, matching Page 1 `0.63 ms`) — **28.0× faster**.
+  - Q5 (Board 50 tasks + assignee + comment counts): `67.65 ms` (91 SQL queries) → `3.44 ms` (3 data SQL queries; constant 5 total HTTP queries verified across 5 vs 60 tasks).
+  - `uv run pytest -q`: `98 passed in 30.62s`, `ruff check .` clean, `mypy app` clean.
 - Commits:
-- Known limitations:
+  - `623d830` Add large dataset seed for performance testing
+  - `ec62172` Measure baseline search and pagination performance
+  - `1c556f8` Add full-text task search with a GIN index
+  - `4a04e98` Replace offset pagination with keyset cursors
+  - `Document query plans before and after indexing` (final step)
+- Known limitations: None.

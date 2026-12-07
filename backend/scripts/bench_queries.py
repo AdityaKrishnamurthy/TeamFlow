@@ -234,6 +234,18 @@ async def run_benchmarks(phase: str) -> None:
                 results.append(
                     await _measure_sql(
                         session,
+                        name="Q4a: Page 1 pagination (keyset baseline)",
+                        sql=(
+                            "SELECT id, title, created_at FROM tasks "
+                            "WHERE project_id = :pid "
+                            "ORDER BY created_at DESC, id DESC LIMIT 20"
+                        ),
+                        params={"pid": project_id},
+                    )
+                )
+                results.append(
+                    await _measure_sql(
+                        session,
                         name="Q4: Page 500 pagination (keyset cursor at row 10,000)",
                         sql=(
                             "SELECT id, title, created_at FROM tasks "

@@ -60,6 +60,12 @@
 - **Alternatives considered:** Last-write-wins overwrites; integer positions shifted on every move.
 - **Reason:** Conditional `UPDATE` prevents lost updates without holding cross-request DB locks, and fractional positioning keeps normal drags to a single-row update while bounding decimal growth.
 
+## 2026-12-07 — Generated `tsvector` + GIN full-text search and base64 keyset cursors
+- **Decision:** Index tasks with a stored generated `search_vector` (`title` weighted `A`, `description` weighted `B`) + GIN index queried via `websearch_to_tsquery`, add composite B-tree indexes for `(project_id, created_at DESC, id DESC)`, `(project_id, priority, position, id)`, and `(project_id, assignee_id, created_at DESC, id DESC)`, replace `OFFSET` with opaque base64 keyset cursors across tasks/comments/activity, and batch-load assignees (`selectinload`) + comment counts (`GROUP BY`).
+- **Alternatives considered:** `ILIKE '%...%'` with `OFFSET`; pg_trgm only; correlated subqueries per row.
+- **Reason:** Measured on 200k seeded tasks: GIN + composite indexes + keyset cursors + batched hydration cut search p50 from 54.54 ms to 4.69 ms, deep page 500 p50 from 17.65 ms to 0.63 ms (matching page 1), and board queries from 91 SQL statements to constant O(1).
+
+
 
 
 
