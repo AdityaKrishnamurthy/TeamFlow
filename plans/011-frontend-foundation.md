@@ -39,7 +39,7 @@ cd frontend && npm run gen:api && npm run lint && npx tsc --noEmit && npm run bu
 `docs/notes/011-frontend-auth.md`: where tokens live and why; how a shared refresh promise avoids a thundering herd.
 
 ## Completion record
-- Status:
+- Status: In progress
 - Verification output:
 - Commits:
 - Known limitations:
