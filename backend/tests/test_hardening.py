@@ -1,17 +1,28 @@
+import asyncio
 import json
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from app.auth.passwords import hash_password
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
 from app.core.rate_limiter import consume_token_bucket
+from app.db.redis import get_redis
+from app.db.session import create_session_factory, get_db
+from app.models.activity import ActivityLog
+from app.models.idempotency import IdempotencyKey
+from app.models.outbox import OutboxEvent
+from app.models.project import Project, ProjectMember
+from app.models.task import Task
 from app.models.user import User
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 
 async def test_request_id_header_echo_validation_and_generation(client: AsyncClient) -> None:
@@ -207,3 +218,199 @@ async def test_read_write_buckets_and_token_refill(
         redis_client, key="rl:test:refill", capacity=2, window_seconds=60, now=t0 + 31.0
     )
     assert refilled.allowed is True
+
+
+async def test_idempotency_key_replays_rejects_mismatch_and_handles_expiry(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    user = User(email="idem1@example.com", name="Idem User", password_hash=hash_password("pw"))
+    db_session.add(user)
+    await db_session.commit()
+    token, _ = create_access_token(user.id, test_settings)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Project create replay + mismatch
+    p1 = await client.post(
+        "/projects",
+        headers={**headers, "Idempotency-Key": "proj-key-1"},
+        json={"name": "Alpha"},
+    )
+    assert p1.status_code == 201
+    project_id = p1.json()["id"]
+
+    p2 = await client.post(
+        "/projects",
+        headers={**headers, "Idempotency-Key": "proj-key-1"},
+        json={"name": "Alpha"},
+    )
+    assert p2.status_code == 201
+    assert p2.json()["id"] == project_id
+    assert p2.headers["idempotency-replayed"] == "true"
+
+    project_count = (
+        await db_session.execute(select(func.count()).select_from(Project))
+    ).scalar_one()
+    assert project_count == 1
+
+    mismatch = await client.post(
+        "/projects",
+        headers={**headers, "Idempotency-Key": "proj-key-1"},
+        json={"name": "Beta"},
+    )
+    assert mismatch.status_code == 422
+    assert mismatch.headers["content-type"].startswith("application/problem+json")
+
+    # 2. Task create replay includes ETag header
+    t1 = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={**headers, "Idempotency-Key": "task-key-1"},
+        json={"title": "First task"},
+    )
+    assert t1.status_code == 201
+    task_id = t1.json()["id"]
+
+    t2 = await client.post(
+        f"/projects/{project_id}/tasks",
+        headers={**headers, "Idempotency-Key": "task-key-1"},
+        json={"title": "First task"},
+    )
+    assert t2.status_code == 201
+    assert t2.json()["id"] == task_id
+    assert t2.headers["etag"] == '"1"'
+
+    # 3. Comment and invitation idempotency replays
+    c1 = await client.post(
+        f"/tasks/{task_id}/comments",
+        headers={**headers, "Idempotency-Key": "cmt-key-1"},
+        json={"body": "Comment once"},
+    )
+    c2 = await client.post(
+        f"/tasks/{task_id}/comments",
+        headers={**headers, "Idempotency-Key": "cmt-key-1"},
+        json={"body": "Comment once"},
+    )
+    assert c1.status_code == 201 and c2.status_code == 201
+    assert c1.json()["id"] == c2.json()["id"]
+
+    i1 = await client.post(
+        f"/projects/{project_id}/invitations",
+        headers={**headers, "Idempotency-Key": "inv-key-1"},
+        json={"email": "invitee@example.com", "role": "member"},
+    )
+    i2 = await client.post(
+        f"/projects/{project_id}/invitations",
+        headers={**headers, "Idempotency-Key": "inv-key-1"},
+        json={"email": "invitee@example.com", "role": "member"},
+    )
+    assert i1.status_code == 201 and i2.status_code == 201
+    assert i1.json()["id"] == i2.json()["id"]
+
+    # 4. Expired key is overwritten with a fresh resource
+    stored = (
+        await db_session.execute(select(IdempotencyKey).where(IdempotencyKey.key == "proj-key-1"))
+    ).scalar_one()
+    stored.expires_at = datetime.now(UTC) - timedelta(seconds=5)
+    await db_session.commit()
+
+    p3 = await client.post(
+        "/projects",
+        headers={**headers, "Idempotency-Key": "proj-key-1"},
+        json={"name": "Alpha"},
+    )
+    assert p3.status_code == 201
+    assert p3.json()["id"] != project_id
+
+
+async def test_idempotency_key_concurrent_inflight_returns_409(
+    test_app: FastAPI,
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+    test_settings: Settings,
+) -> None:
+    session_factory = create_session_factory(db_engine)
+    async with session_factory() as setup_db:
+        user = User(
+            email="idem-race@example.com", name="Idem Race", password_hash=hash_password("pw")
+        )
+        setup_db.add(user)
+        await setup_db.flush()
+        project = Project(name="Race Project", owner_id=user.id)
+        setup_db.add(project)
+        await setup_db.flush()
+        setup_db.add(ProjectMember(project_id=project.id, user_id=user.id, role="owner"))
+        await setup_db.commit()
+
+    token, _ = create_access_token(user.id, test_settings)
+
+    async def _db_override() -> object:
+        async with session_factory() as s:
+            yield s
+
+    async def _redis_override() -> Redis:
+        return redis_client
+
+    test_app.dependency_overrides[get_db] = _db_override
+    test_app.dependency_overrides[get_redis] = _redis_override
+
+    from app.services import tasks as tasks_service
+
+    real_create_task = tasks_service.create_task
+    started = asyncio.Event()
+    proceed = asyncio.Event()
+
+    async def delayed_create_task(*args: object, **kwargs: object) -> object:
+        started.set()
+        await proceed.wait()
+        return await real_create_task(*args, **kwargs)  # type: ignore[arg-type]
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=test_app), base_url="https://test"
+        ) as race_client:
+            with patch("app.api.tasks.create_task", side_effect=delayed_create_task):
+                req1 = asyncio.create_task(
+                    race_client.post(
+                        f"/projects/{project.id}/tasks",
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Idempotency-Key": "concurrent-task-key",
+                        },
+                        json={"title": "Concurrent card"},
+                    )
+                )
+                await started.wait()
+
+                req2 = asyncio.create_task(
+                    race_client.post(
+                        f"/projects/{project.id}/tasks",
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Idempotency-Key": "concurrent-task-key",
+                        },
+                        json={"title": "Concurrent card"},
+                    )
+                )
+                resp2 = await req2
+                assert resp2.status_code == 409
+
+                proceed.set()
+                resp1 = await req1
+                assert resp1.status_code == 201
+    finally:
+        async with session_factory() as cleanup_db:
+            await cleanup_db.execute(
+                delete(IdempotencyKey).where(IdempotencyKey.user_id == user.id)
+            )
+            await cleanup_db.execute(delete(OutboxEvent))
+            await cleanup_db.execute(
+                delete(ActivityLog).where(ActivityLog.project_id == project.id)
+            )
+            await cleanup_db.execute(delete(Task).where(Task.project_id == project.id))
+            await cleanup_db.execute(
+                delete(ProjectMember).where(ProjectMember.project_id == project.id)
+            )
+            await cleanup_db.execute(delete(Project).where(Project.id == project.id))
+            await cleanup_db.execute(delete(User).where(User.id == user.id))
+            await cleanup_db.commit()

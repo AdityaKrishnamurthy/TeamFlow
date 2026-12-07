@@ -1,9 +1,13 @@
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import execute_idempotent
+from app.db.redis import get_redis
 from app.db.session import get_db
 from app.models.enums import TaskPriority, TaskStatus
 from app.permissions import Action, ProjectContext, require
@@ -31,25 +35,46 @@ router = APIRouter(prefix="/projects/{project_id}/tasks", tags=["tasks"])
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
 async def create_task_endpoint(
+    request: Request,
     body: TaskCreateRequest,
     response: Response,
     ctx: Annotated[ProjectContext, Depends(require(Action.TASK_CREATE))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> TaskResponse:
+    redis: Annotated[Redis, Depends(get_redis)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> TaskResponse | JSONResponse:
     """Create a task in the project."""
-    task = await create_task(
-        db,
-        project_id=ctx.project.id,
-        creator_id=ctx.user.id,
-        title=body.title,
-        description=body.description,
-        status=body.status,
-        priority=body.priority,
-        assignee_id=body.assignee_id,
-        due_date=body.due_date,
+
+    async def _run() -> TaskResponse:
+        task = await create_task(
+            db,
+            project_id=ctx.project.id,
+            creator_id=ctx.user.id,
+            title=body.title,
+            description=body.description,
+            status=body.status,
+            priority=body.priority,
+            assignee_id=body.assignee_id,
+            due_date=body.due_date,
+        )
+        return await to_single_task_response(db, task)
+
+    result = await execute_idempotent(
+        request=request,
+        db=db,
+        redis=redis,
+        user_id=ctx.user.id,
+        idempotency_key=idempotency_key,
+        request_body=body,
+        status_code=status.HTTP_201_CREATED,
+        execute=_run,
+        headers_from_payload=lambda payload: (
+            {"ETag": format_etag(int(payload["version"]))} if "version" in payload else {}
+        ),
     )
-    response.headers["ETag"] = format_etag(task.version)
-    return await to_single_task_response(db, task)
+    if isinstance(result, TaskResponse):
+        response.headers["ETag"] = format_etag(result.version)
+    return result
 
 
 @router.get("", response_model=TaskPageResponse)

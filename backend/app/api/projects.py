@@ -1,10 +1,14 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
+from app.core.idempotency import execute_idempotent
+from app.db.redis import get_redis
 from app.db.session import get_db
 from app.models.user import User
 from app.permissions import Action, ProjectContext, require
@@ -33,16 +37,32 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project_endpoint(
+    request: Request,
     body: ProjectCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> ProjectResponse:
+    redis: Annotated[Redis, Depends(get_redis)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> ProjectResponse | JSONResponse:
     """Create a new project with the caller as its owner."""
-    return await create_project(
-        db,
-        owner=current_user,
-        name=body.name,
-        description=body.description,
+
+    async def _run() -> ProjectResponse:
+        return await create_project(
+            db,
+            owner=current_user,
+            name=body.name,
+            description=body.description,
+        )
+
+    return await execute_idempotent(
+        request=request,
+        db=db,
+        redis=redis,
+        user_id=current_user.id,
+        idempotency_key=idempotency_key,
+        request_body=body,
+        status_code=status.HTTP_201_CREATED,
+        execute=_run,
     )
 
 

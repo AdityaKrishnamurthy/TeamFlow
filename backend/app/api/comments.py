@@ -1,8 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Request, status
+from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import execute_idempotent
+from app.db.redis import get_redis
 from app.db.session import get_db
 from app.permissions import (
     Action,
@@ -26,17 +30,33 @@ comments_router = APIRouter(prefix="/comments", tags=["comments"])
 
 @task_comments_router.post("", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
 async def create_comment_endpoint(
+    request: Request,
     body: CommentCreateRequest,
     ctx: Annotated[TaskContext, Depends(require_task(Action.COMMENT_CREATE))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> CommentResponse:
+    redis: Annotated[Redis, Depends(get_redis)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> CommentResponse | JSONResponse:
     """Add a comment to a task."""
-    return await create_comment(
-        db,
-        project_id=ctx.project.id,
-        task_id=ctx.task.id,
-        author=ctx.user,
-        body=body.body,
+
+    async def _run() -> CommentResponse:
+        return await create_comment(
+            db,
+            project_id=ctx.project.id,
+            task_id=ctx.task.id,
+            author=ctx.user,
+            body=body.body,
+        )
+
+    return await execute_idempotent(
+        request=request,
+        db=db,
+        redis=redis,
+        user_id=ctx.user.id,
+        idempotency_key=idempotency_key,
+        request_body=body,
+        status_code=status.HTTP_201_CREATED,
+        execute=_run,
     )
 
 

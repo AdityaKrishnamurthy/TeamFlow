@@ -1,11 +1,15 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_app_settings, get_current_user
 from app.core.config import Settings
+from app.core.idempotency import execute_idempotent
+from app.db.redis import get_redis
 from app.db.session import get_db
 from app.models.user import User
 from app.permissions import Action, ProjectContext, require
@@ -29,19 +33,35 @@ public_router = APIRouter(prefix="/invitations", tags=["invitations"])
 
 @router.post("", response_model=InvitationResponse, status_code=status.HTTP_201_CREATED)
 async def create_invitation_endpoint(
+    request: Request,
     body: InvitationCreateRequest,
     ctx: Annotated[ProjectContext, Depends(require(Action.MEMBER_INVITE))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Redis, Depends(get_redis)],
     settings: Annotated[Settings, Depends(get_app_settings)],
-) -> InvitationResponse:
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> InvitationResponse | JSONResponse:
     """Create a single-use expiring invitation for a teammate."""
-    return await create_invitation(
-        db,
-        project=ctx.project,
-        inviter_membership=ctx.membership,
-        email=body.email,
-        role=body.role,
-        settings=settings,
+
+    async def _run() -> InvitationResponse:
+        return await create_invitation(
+            db,
+            project=ctx.project,
+            inviter_membership=ctx.membership,
+            email=body.email,
+            role=body.role,
+            settings=settings,
+        )
+
+    return await execute_idempotent(
+        request=request,
+        db=db,
+        redis=redis,
+        user_id=ctx.user.id,
+        idempotency_key=idempotency_key,
+        request_body=body,
+        status_code=status.HTTP_201_CREATED,
+        execute=_run,
     )
 
 
