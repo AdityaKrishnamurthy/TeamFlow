@@ -21,6 +21,7 @@ def get_app_settings(request: Request) -> Settings:
 
 
 async def get_current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -45,4 +46,5 @@ async def get_current_user(
             error_type="https://teamflow.dev/problems/not-authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    request.state.user_id = str(user.id)
     return user
