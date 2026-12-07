@@ -75,6 +75,11 @@
 - **Alternatives considered:** Holding `Depends(get_db)` open for the WebSocket lifetime; one Redis subscription per connection; unbounded outbound queues or in-process-only broadcast dicts.
 - **Reason:** Releasing the DB session pre-accept prevents connection pool starvation, shared room listeners cap Redis pub/sub sockets at O(active projects), bounded queues prevent slow clients from blocking rooms, and Redis Pub/Sub scales WebSocket fan-out horizontally across instances.
 
+## 2026-12-07 — Pure ASGI hardening stack: Lua token buckets, hybrid idempotency lock, structlog & Prometheus
+- **Decision:** Build `RequestIDMiddleware`, `RequestLoggingMiddleware` (`structlog`), `CORSMiddleware` (strict `FRONTEND_URL`), `SecurityHeadersMiddleware`, `BodySizeLimitMiddleware` (`1 MiB` checking both `Content-Length` and chunked `receive` bytes via `_BodyTooLargeError(BaseException)`), `RateLimitMiddleware` (atomic Redis Lua token buckets: 10/min auth IP, 120/min write, 600/min read), `execute_idempotent` (`idempotency_keys` 24 h Postgres table + Redis `SET NX` in-flight guard), and `/metrics` (`prometheus-client` computing live `teamflow_outbox_backlog` from DB and bounded route-template labels).
+- **Alternatives considered:** Starlette `BaseHTTPMiddleware`; `slowapi` wrapper library; naive Redis `INCR` fixed windows; logging full URL paths in Prometheus labels.
+- **Reason:** Pure ASGI middleware avoids `BaseHTTPMiddleware` streaming/contextvars pitfalls and lets chunked `413` abort cleanly before route parsing; Lua token buckets allow bursts smoothly without fixed-window boundary spikes; route templates prevent metric cardinality blowup.
+
 
 
 

@@ -42,7 +42,7 @@ cd backend && uv run pytest -q && curl -s localhost:8000/metrics | head
 `docs/notes/010-hardening.md`: the token bucket; why idempotency matters on flaky networks; RED metrics.
 
 ## Completion record
-- Status: In progress
-- Verification output:
-- Commits:
-- Known limitations:
+- Status: Done
+- Verification output: `uv run ruff format --check . && uv run ruff check . && uv run mypy app && uv run pytest -q` -> `119 passed, 3 warnings in 39.48s` (8 hardening tests covering X-Request-ID, RFC 7807 + 500 hiding, structlog JSON logs omitting secrets, Lua 10/min auth / 120/min write / 600/min read token buckets + 429 `Retry-After`, Idempotency-Key 201 replay / 422 mismatch / 409 concurrent inflight / expiry, `/metrics` Prometheus output, security headers, strict CORS from `FRONTEND_URL`, and 1 MiB body cap for both Content-Length and streamed requests).
+- Commits: `30a63e3` Return RFC 7807 errors with request IDs; `fa4ceb7` Add structured JSON request logging; `0ba6079` Rate limit requests with a Redis token bucket; `407af8b` Support idempotency keys on create endpoints; Expose Prometheus metrics and tighten security headers
+- Known limitations: `RateLimitMiddleware` fails open (with warning log) if Redis is unreachable so temporary cache outages do not break reads; `teamflow_outbox_backlog` is polled on `/metrics` scrape rather than pushed across worker processes.

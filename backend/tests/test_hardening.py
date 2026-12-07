@@ -18,6 +18,7 @@ from app.models.outbox import OutboxEvent
 from app.models.project import Project, ProjectMember
 from app.models.task import Task
 from app.models.user import User
+from app.outbox import emit
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
@@ -414,3 +415,69 @@ async def test_idempotency_key_concurrent_inflight_returns_409(
             await cleanup_db.execute(delete(Project).where(Project.id == project.id))
             await cleanup_db.execute(delete(User).where(User.id == user.id))
             await cleanup_db.commit()
+
+
+async def test_metrics_security_headers_strict_cors_and_body_size_limit(
+    test_app: FastAPI,
+    client: AsyncClient,
+    db_session: AsyncSession,
+    test_settings: Settings,
+) -> None:
+    # Security headers & strict CORS on allowed origin vs disallowed origin
+    allowed = await client.get(
+        "/health",
+        headers={"Origin": test_settings.frontend_url},
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers["x-content-type-options"] == "nosniff"
+    assert allowed.headers["x-frame-options"] == "DENY"
+    assert allowed.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert "max-age=" in allowed.headers["strict-transport-security"]
+    assert allowed.headers["access-control-allow-origin"] == test_settings.frontend_url
+    assert allowed.headers["access-control-allow-credentials"] == "true"
+
+    disallowed = await client.options(
+        "/projects",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert "access-control-allow-origin" not in disallowed.headers
+
+    # Body size limit enforced on both Content-Length and chunked/streamed bodies
+    test_app.state.settings = test_settings.model_copy(update={"max_request_body_bytes": 64})
+    oversized = await client.post(
+        "/auth/login",
+        headers={"X-Request-ID": "too-big-1", "Content-Type": "application/json"},
+        content=b"{" + b'"a":"' + b"x" * 100 + b'"}',
+    )
+    assert oversized.status_code == 413
+    assert oversized.headers["content-type"].startswith("application/problem+json")
+    assert oversized.json()["request_id"] == "too-big-1"
+
+    async def _chunked_stream() -> object:
+        yield b'{"email":"'
+        yield b"a" * 80
+        yield b'@example.com","password":"pw"}'
+
+    streamed = await client.post(
+        "/auth/login",
+        headers={"X-Request-ID": "too-big-stream", "Content-Type": "application/json"},
+        content=_chunked_stream(),  # type: ignore[arg-type]
+    )
+    assert streamed.status_code == 413
+    assert streamed.json()["request_id"] == "too-big-stream"
+
+    # Metrics reflect HTTP requests and live pending outbox backlog
+    emit(db_session, "task.assigned", {"task_id": "1"})
+    await db_session.commit()
+
+    metrics_resp = await client.get("/metrics")
+    assert metrics_resp.status_code == 200
+    assert "text/plain" in metrics_resp.headers["content-type"]
+    text = metrics_resp.text
+    assert "teamflow_http_requests_total" in text
+    assert "teamflow_http_request_duration_seconds_bucket" in text
+    assert "teamflow_websocket_connections_active" in text
+    assert "teamflow_outbox_backlog 1.0" in text

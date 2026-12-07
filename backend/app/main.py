@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.api.activity import router as activity_router
@@ -17,8 +18,10 @@ from app.auth.router import users_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.metrics import MetricsMiddleware, register_metrics_route
 from app.core.rate_limiter import RateLimitMiddleware
 from app.core.request_id import RequestIDMiddleware
+from app.core.security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from app.db.redis import create_redis_client
 from app.realtime import RealtimeManager
 
@@ -55,8 +58,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = resolved_settings
     application.state.realtime = RealtimeManager()
     register_exception_handlers(application)
-    # Last added runs outermost: RequestID -> RequestLogging -> RateLimit.
+    allowed_origins = [
+        origin.strip() for origin in resolved_settings.frontend_url.split(",") if origin.strip()
+    ]
+    # Execution order outer->inner:
+    # RequestID -> Logging -> CORS -> SecurityHeaders -> BodyLimit -> RateLimit -> Metrics.
+    application.add_middleware(MetricsMiddleware)
     application.add_middleware(RateLimitMiddleware)
+    application.add_middleware(BodySizeLimitMiddleware)
+    application.add_middleware(SecurityHeadersMiddleware)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+            "If-Match",
+            "X-Request-ID",
+        ],
+        expose_headers=[
+            "ETag",
+            "X-Request-ID",
+            "RateLimit-Limit",
+            "RateLimit-Remaining",
+            "RateLimit-Reset",
+            "Retry-After",
+            "Idempotency-Replayed",
+        ],
+    )
     application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(RequestIDMiddleware)
 
@@ -71,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(activity_router)
     application.include_router(admin_router)
     application.include_router(ws_router)
+    register_metrics_route(application)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:

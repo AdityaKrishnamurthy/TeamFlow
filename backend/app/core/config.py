@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     rate_limit_auth_per_minute: int = 10
     rate_limit_write_per_minute: int = 120
     rate_limit_read_per_minute: int = 600
+    max_request_body_bytes: int = 1_048_576
 
     smtp_host: str = "localhost"
     smtp_port: int = 1025

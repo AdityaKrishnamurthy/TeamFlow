@@ -39,7 +39,8 @@ def configure_logging(*, level: int = logging.INFO) -> None:
     _CONFIGURED = True
 
 
-def _resolve_route_template(scope: Scope) -> str:
+def resolve_route_template(scope: Scope) -> str:
+    """Return the OpenAPI route template path or 'unmatched' to bound cardinality."""
     route = scope.get("route")
     path_template: str | None = getattr(route, "path", None)
     if path_template:
@@ -78,7 +79,7 @@ class RequestLoggingMiddleware:
             self._logger.info(
                 "http_request",
                 method=scope.get("method", ""),
-                route=_resolve_route_template(scope),
+                route=resolve_route_template(scope),
                 status=status_code,
                 duration_ms=duration_ms,
                 user_id=str(user_id) if user_id is not None else None,

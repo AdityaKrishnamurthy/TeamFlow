@@ -13,7 +13,7 @@ Run plans in order. One plan at a time. Update status and the plan's completion 
 | 007 | Search, filtering, cursor pagination, query performance | Done | 006 | 1–2 days |
 | 008 | Transactional outbox and background worker | Done | 005, 006 | 2 days |
 | 009 | Real-time board updates (WebSockets + Redis pub/sub) | Done | 008 | 1–2 days |
-| 010 | API hardening: rate limits, idempotency, errors, logs, metrics | In progress | 006 | 1–2 days |
+| 010 | API hardening: rate limits, idempotency, errors, logs, metrics | Done | 006 | 1–2 days |
 | 011 | Frontend foundation: auth, projects, members | Ready | 005, 010 | 2 days |
 | 012 | Kanban board: drag-and-drop, optimistic UI, live updates | Ready | 009, 011 | 3 days |
 | 013 | Test hardening: coverage, Playwright, Lighthouse | Ready | 012 | 1–2 days |
