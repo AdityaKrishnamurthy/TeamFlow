@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -94,3 +94,79 @@ async def issue_token_pair(
     db.add(refresh_row)
     await db.flush()
     return access_token, expires_in, raw_refresh, refresh_row
+
+
+async def rotate_refresh_token(
+    db: AsyncSession,
+    *,
+    raw_token: str | None,
+    settings: Settings,
+) -> tuple[User, str, int, str]:
+    """Rotate a valid refresh token or revoke its entire family on reuse."""
+    if not raw_token:
+        raise ProblemDetailError(
+            status_code=401,
+            title="Invalid refresh token",
+            detail="Missing refresh token.",
+            error_type="https://teamflow.dev/problems/invalid-refresh-token",
+        )
+
+    token_hash = hash_refresh_token(raw_token)
+    token_row = (
+        await db.execute(
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
+        )
+    ).scalar_one_or_none()
+
+    if token_row is None:
+        raise ProblemDetailError(
+            status_code=401,
+            title="Invalid refresh token",
+            detail="Refresh token is invalid.",
+            error_type="https://teamflow.dev/problems/invalid-refresh-token",
+        )
+
+    now = datetime.now(UTC)
+    if token_row.revoked_at is not None or token_row.replaced_by is not None:
+        await db.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.family_id == token_row.family_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        await db.commit()
+        raise ProblemDetailError(
+            status_code=401,
+            title="Refresh token reuse detected",
+            detail="Refresh token was already used; session family has been revoked.",
+            error_type="https://teamflow.dev/problems/refresh-token-reused",
+        )
+
+    if token_row.expires_at <= now:
+        raise ProblemDetailError(
+            status_code=401,
+            title="Refresh token expired",
+            detail="Refresh token has expired.",
+            error_type="https://teamflow.dev/problems/refresh-token-expired",
+        )
+
+    user = (await db.execute(select(User).where(User.id == token_row.user_id))).scalar_one_or_none()
+    if user is None:
+        raise ProblemDetailError(
+            status_code=401,
+            title="Invalid refresh token",
+            detail="Refresh token is invalid.",
+            error_type="https://teamflow.dev/problems/invalid-refresh-token",
+        )
+
+    access_token, expires_in, new_raw_refresh, new_row = await issue_token_pair(
+        db,
+        user=user,
+        settings=settings,
+        family_id=token_row.family_id,
+    )
+    token_row.replaced_by = new_row.id
+    await db.commit()
+    return user, access_token, expires_in, new_raw_refresh

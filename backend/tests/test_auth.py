@@ -4,10 +4,11 @@ from typing import Annotated
 
 import jwt
 from app.auth.dependencies import get_current_user
+from app.auth.tokens import hash_refresh_token
 from app.core.config import Settings
-from app.models.user import User
+from app.models.user import RefreshToken, User
 from fastapi import Depends, FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -146,3 +147,106 @@ async def test_get_current_user_rejects_expired_and_invalid_tokens(
     assert expired.status_code == 401
     assert expired.headers["content-type"].startswith("application/problem+json")
     assert expired.json()["title"] == "Token expired"
+
+
+async def test_refresh_rotation_and_reuse_detection(
+    test_app: FastAPI,
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    await client.post(
+        "/auth/register",
+        json={
+            "name": "Rotator",
+            "email": "rotator@example.com",
+            "password": "rotate-password-123",
+        },
+    )
+    login_resp = await client.post(
+        "/auth/login",
+        json={"email": "rotator@example.com", "password": "rotate-password-123"},
+    )
+    assert login_resp.status_code == 200
+    first_raw = client.cookies.get("refresh_token")
+    assert first_raw is not None
+
+    # Verify only the SHA-256 hash is persisted in PostgreSQL.
+    stored_first = (
+        await db_session.execute(
+            select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(first_raw))
+        )
+    ).scalar_one()
+    assert stored_first.token_hash != first_raw
+    assert stored_first.replaced_by is None
+
+    # Legitimate client rotates the refresh token.
+    refresh_resp = await client.post("/auth/refresh")
+    assert refresh_resp.status_code == 200
+    second_raw = client.cookies.get("refresh_token")
+    assert second_raw is not None
+    assert second_raw != first_raw
+
+    await db_session.refresh(stored_first)
+    assert stored_first.replaced_by is not None
+
+    # Replaying the stolen old token must return 401 AND revoke the entire family.
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app),
+        base_url="https://test",
+    ) as attacker:
+        reuse_resp = await attacker.post(
+            "/auth/refresh",
+            headers={"Cookie": f"refresh_token={first_raw}"},
+        )
+    assert reuse_resp.status_code == 401
+    assert reuse_resp.headers["content-type"].startswith("application/problem+json")
+
+    # Now even the valid second token in the same family must be rejected!
+    after_reuse = await client.post(
+        "/auth/refresh",
+        headers={"Cookie": f"refresh_token={second_raw}"},
+    )
+    assert after_reuse.status_code == 401
+
+
+async def test_refresh_rejects_missing_and_expired_tokens(
+    test_app: FastAPI,
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    missing = await client.post("/auth/refresh")
+    assert missing.status_code == 401
+    assert missing.headers["content-type"].startswith("application/problem+json")
+
+    await client.post(
+        "/auth/register",
+        json={
+            "name": "Expired Refresh",
+            "email": "expired-refresh@example.com",
+            "password": "strong-password-123",
+        },
+    )
+    await client.post(
+        "/auth/login",
+        json={"email": "expired-refresh@example.com", "password": "strong-password-123"},
+    )
+    raw = client.cookies.get("refresh_token")
+    assert raw is not None
+    row = (
+        await db_session.execute(
+            select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(raw))
+        )
+    ).scalar_one()
+    row.expires_at = datetime.now(UTC) - timedelta(seconds=10)
+    await db_session.commit()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app),
+        base_url="https://test",
+    ) as fresh_client:
+        expired = await fresh_client.post(
+            "/auth/refresh",
+            headers={"Cookie": f"refresh_token={raw}"},
+        )
+    assert expired.status_code == 401
+    assert expired.json()["title"] == "Refresh token expired"

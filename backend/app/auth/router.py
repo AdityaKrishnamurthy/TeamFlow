@@ -1,11 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Cookie, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_app_settings
 from app.auth.schemas import AuthResponse, LoginRequest, RegisterRequest, UserResponse
-from app.auth.service import authenticate_user, issue_token_pair, register_user
+from app.auth.service import (
+    authenticate_user,
+    issue_token_pair,
+    register_user,
+    rotate_refresh_token,
+)
 from app.core.config import Settings
 from app.db.session import get_db
 
@@ -54,6 +59,27 @@ async def login(
     )
     await db.commit()
     set_refresh_cookie(response, raw_refresh, settings)
+    return AuthResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        user=UserResponse.model_validate(user),
+    )
+
+
+@router.post("/refresh", response_model=AuthResponse)
+async def refresh(
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+) -> AuthResponse:
+    """Rotate a valid refresh cookie or revoke its family on reuse."""
+    user, access_token, expires_in, new_raw_refresh = await rotate_refresh_token(
+        db,
+        raw_token=refresh_token,
+        settings=settings,
+    )
+    set_refresh_cookie(response, new_raw_refresh, settings)
     return AuthResponse(
         access_token=access_token,
         expires_in=expires_in,
