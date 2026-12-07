@@ -50,5 +50,11 @@
 - **Alternatives considered:** Inline `if role in (...)` checks inside route handlers; returning `403` to non-members.
 - **Reason:** A single permission layer eliminates authorization drift and keeps `app/api/` free of inline role comparisons, while returning `404` to non-members prevents tenant ID enumeration.
 
+## 2026-12-07 — Single-use hashed invitations serialized with `SELECT ... FOR UPDATE`
+- **Decision:** Store SHA-256 hashes of 32-byte URL-safe invitation tokens, delete pending rows on revoke so emails can be re-invited, and serialize `POST /invitations/{token}/accept` with `SELECT ... FOR UPDATE` plus email matching and `(project_id, user_id)` uniqueness.
+- **Alternatives considered:** Storing plaintext tokens; handling double-accept solely in Python memory; leaving revoked rows with `accepted_at IS NULL`.
+- **Reason:** Hashing protects leaked DB snapshots, `FOR UPDATE` + composite PK prevents concurrent double-accept races, and deleting revoked invites keeps the `WHERE accepted_at IS NULL` partial unique index clean for re-invites.
+
+
 
 

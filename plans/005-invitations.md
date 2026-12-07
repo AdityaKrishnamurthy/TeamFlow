@@ -37,7 +37,12 @@ cd backend && uv run pytest -q
 `docs/notes/005-invitations.md`: why hash tokens; how the unique constraint prevents double-accept.
 
 ## Completion record
-- Status: In progress
+- Status: Done
 - Verification output:
+  - `uv run pytest -q`: `86 passed in 9.37s` (token hashing verified, role enforcement verified, 409 duplicate pending invite & already-member verified, preview + accept + email mismatch 403 + second accept 409 + expiry 410 verified, concurrent `asyncio.gather` acceptance creates exactly 1 membership).
+  - `uv run ruff check .` and `uv run mypy app`: clean, 0 issues.
 - Commits:
-- Known limitations:
+  - `395a965` Add project invitations with hashed tokens
+  - `7ea05cb` Add invitation preview and acceptance
+  - `Test invitation expiry, reuse and concurrent acceptance` (final step)
+- Known limitations: Email delivery via outbox is added in Plan 008.
