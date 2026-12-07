@@ -250,3 +250,124 @@ async def test_refresh_rejects_missing_and_expired_tokens(
         )
     assert expired.status_code == 401
     assert expired.json()["title"] == "Refresh token expired"
+
+
+async def test_logout_revokes_family_and_clears_cookie(
+    test_app: FastAPI,
+    client: AsyncClient,
+) -> None:
+    await client.post(
+        "/auth/register",
+        json={
+            "name": "Logout User",
+            "email": "logout@example.com",
+            "password": "logout-password-123",
+        },
+    )
+    await client.post(
+        "/auth/login",
+        json={"email": "logout@example.com", "password": "logout-password-123"},
+    )
+    raw = client.cookies.get("refresh_token")
+    assert raw is not None
+
+    logout_resp = await client.post("/auth/logout")
+    assert logout_resp.status_code == 204
+    assert "Max-Age=0" in logout_resp.headers["set-cookie"]
+
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app),
+        base_url="https://test",
+    ) as replay:
+        after_logout = await replay.post(
+            "/auth/refresh",
+            headers={"Cookie": f"refresh_token={raw}"},
+        )
+    assert after_logout.status_code == 401
+
+
+async def test_profile_and_password_change_revokes_all_refresh_families(
+    test_app: FastAPI,
+    client: AsyncClient,
+) -> None:
+    await client.post(
+        "/auth/register",
+        json={
+            "name": "Profile User",
+            "email": "profile@example.com",
+            "password": "initial-password-123",
+        },
+    )
+    login_a = await client.post(
+        "/auth/login",
+        json={"email": "profile@example.com", "password": "initial-password-123"},
+    )
+    access_a = login_a.json()["access_token"]
+    refresh_a = client.cookies.get("refresh_token")
+    assert refresh_a is not None
+
+    # Log in a second device/session to produce a second token family.
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app),
+        base_url="https://test",
+    ) as client_b:
+        await client_b.post(
+            "/auth/login",
+            json={"email": "profile@example.com", "password": "initial-password-123"},
+        )
+        refresh_b = client_b.cookies.get("refresh_token")
+        assert refresh_b is not None
+
+    me_resp = await client.get(
+        "/users/me",
+        headers={"Authorization": f"Bearer {access_a}"},
+    )
+    assert me_resp.status_code == 200
+    assert me_resp.json()["email"] == "profile@example.com"
+
+    patch_resp = await client.patch(
+        "/users/me",
+        headers={"Authorization": f"Bearer {access_a}"},
+        json={"name": "  Updated Name  "},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["name"] == "Updated Name"
+
+    bad_pw = await client.post(
+        "/users/me/password",
+        headers={"Authorization": f"Bearer {access_a}"},
+        json={
+            "current_password": "wrong-current-password",
+            "new_password": "brand-new-password-456",
+        },
+    )
+    assert bad_pw.status_code == 400
+    assert bad_pw.headers["content-type"].startswith("application/problem+json")
+
+    ok_pw = await client.post(
+        "/users/me/password",
+        headers={"Authorization": f"Bearer {access_a}"},
+        json={
+            "current_password": "initial-password-123",
+            "new_password": "brand-new-password-456",
+        },
+    )
+    assert ok_pw.status_code == 204
+
+    # Both device refresh families must now be invalidated.
+    for stale in (refresh_a, refresh_b):
+        async with AsyncClient(
+            transport=ASGITransport(app=test_app),
+            base_url="https://test",
+        ) as device:
+            resp = await device.post(
+                "/auth/refresh",
+                headers={"Cookie": f"refresh_token={stale}"},
+            )
+        assert resp.status_code == 401
+
+    new_login = await client.post(
+        "/auth/login",
+        json={"email": "profile@example.com", "password": "brand-new-password-456"},
+    )
+    assert new_login.status_code == 200

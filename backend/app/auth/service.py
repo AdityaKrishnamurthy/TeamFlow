@@ -170,3 +170,60 @@ async def rotate_refresh_token(
     token_row.replaced_by = new_row.id
     await db.commit()
     return user, access_token, expires_in, new_raw_refresh
+
+
+async def logout_family(db: AsyncSession, *, raw_token: str | None) -> None:
+    """Revoke the refresh token family associated with the given cookie."""
+    if not raw_token:
+        return
+
+    token_hash = hash_refresh_token(raw_token)
+    family_id = (
+        await db.execute(
+            select(RefreshToken.family_id).where(RefreshToken.token_hash == token_hash)
+        )
+    ).scalar_one_or_none()
+    if family_id is None:
+        return
+
+    now = datetime.now(UTC)
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await db.commit()
+
+
+async def update_user_profile(db: AsyncSession, *, user: User, name: str) -> User:
+    """Update the authenticated user's display name."""
+    user.name = name.strip()
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def change_user_password(
+    db: AsyncSession,
+    *,
+    user: User,
+    current_password: str,
+    new_password: str,
+) -> None:
+    """Verify current password, store new Argon2id hash, and revoke all refresh tokens."""
+    if not await verify_password_async(current_password, user.password_hash):
+        raise ProblemDetailError(
+            status_code=400,
+            title="Invalid current password",
+            detail="Current password is incorrect.",
+            error_type="https://teamflow.dev/problems/invalid-current-password",
+        )
+
+    user.password_hash = await hash_password_async(new_password)
+    now = datetime.now(UTC)
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await db.commit()

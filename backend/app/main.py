@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from app.auth.router import router as auth_router
+from app.auth.router import users_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(application)
 
     application.include_router(auth_router)
+    application.include_router(users_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:
