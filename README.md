@@ -108,8 +108,8 @@ docker run --rm --network teamflow_default -v "${PWD}/loadtest:/scripts" grafana
 
 ## Documentation & Architecture Notes
 
-- Product Requirements: [PRD.md](file:///C:/ADITYA K/DOCS/Dev/TeamFlow/PRD.md)
-- Decision Log: [docs/DECISIONS.md](file:///C:/ADITYA K/DOCS/Dev/TeamFlow/docs/DECISIONS.md)
-- Benchmarks & Query Plans: [docs/perf.md](file:///C:/ADITYA K/DOCS/Dev/TeamFlow/docs/perf.md)
-- Cloud Deployment Guide (Neon / Upstash / Render / Vercel): [docs/deploy.md](file:///C:/ADITYA K/DOCS/Dev/TeamFlow/docs/deploy.md)
+- Product Requirements: [PRD.md](PRD.md)
+- Decision Log: [docs/DECISIONS.md](docs/DECISIONS.md)
+- Benchmarks & Query Plans: [docs/perf.md](docs/perf.md)
+- Cloud Deployment Guide (Neon / Upstash / Render / Vercel): [docs/deploy.md](docs/deploy.md)
 - Implementation Learning Notes: `docs/notes/001-setup.md` through `docs/notes/014-deploy-and-load.md`
