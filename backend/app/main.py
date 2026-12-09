@@ -23,7 +23,10 @@ from app.core.rate_limiter import RateLimitMiddleware
 from app.core.request_id import RequestIDMiddleware
 from app.core.security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from app.db.redis import create_redis_client
+from app.db.session import create_engine, create_session_factory
 from app.realtime import RealtimeManager
+from app.services.inprocess_relay import InProcessOutboxRelay
+from app.services.outbox_handlers import build_outbox_handlers
 
 
 class HealthResponse(BaseModel):
@@ -43,9 +46,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         realtime_manager = RealtimeManager()
         app.state.redis = redis_client
         app.state.realtime = realtime_manager
+        relay: InProcessOutboxRelay | None = None
+        relay_engine = None
+        if resolved_settings.outbox_relay_in_process:
+            relay_engine = create_engine(resolved_settings.database_url)
+            relay = InProcessOutboxRelay(
+                create_session_factory(relay_engine),
+                handlers=build_outbox_handlers(resolved_settings),
+                redis=redis_client,
+                sweep_seconds=resolved_settings.outbox_sweep_seconds,
+            )
+            relay.start()
         try:
             yield
         finally:
+            if relay is not None:
+                await relay.stop()
+            if relay_engine is not None:
+                await relay_engine.dispose()
             await realtime_manager.shutdown()
             await redis_client.aclose()
 

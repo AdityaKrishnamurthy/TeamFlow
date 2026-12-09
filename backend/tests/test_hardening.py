@@ -519,3 +519,13 @@ async def test_idempotency_key_edge_cases_and_ratelimit_redis_fail_open(
     with patch("app.core.rate_limiter.consume_token_bucket", side_effect=RedisError("redis down")):
         res = await client.get("/projects", headers={"Authorization": f"Bearer {token}"})
         assert res.status_code == 200
+
+
+def test_client_ip_ignores_forged_forwarded_for_entries() -> None:
+    from app.core.rate_limiter import _extract_client_ip
+
+    forged = {"headers": [(b"x-forwarded-for", b"1.2.3.4, 203.0.113.7")], "client": ("10.0.0.1", 1)}
+    assert _extract_client_ip(forged) == "203.0.113.7"
+    single = {"headers": [(b"x-forwarded-for", b"203.0.113.8")], "client": ("10.0.0.1", 1)}
+    assert _extract_client_ip(single) == "203.0.113.8"
+    assert _extract_client_ip(forged, trusted_hops=0) == "10.0.0.1"

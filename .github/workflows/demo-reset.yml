@@ -1,0 +1,34 @@
+name: Demo reset
+
+# Nightly reset of the public demo workspace (replaces a paid Render cron).
+# Needs repository secrets DATABASE_URL (Neon, postgresql+asyncpg://...) and
+# DEMO_PASSWORD. Skips quietly until DATABASE_URL is configured.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+      DEMO_EMAIL: demo@teamflow.app
+    steps:
+      - name: Check configuration
+        id: cfg
+        run: echo "ready=${{ secrets.DATABASE_URL != '' }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.cfg.outputs.ready == 'true'
+      - uses: astral-sh/setup-uv@v5
+        if: steps.cfg.outputs.ready == 'true'
+      - name: Install dependencies
+        if: steps.cfg.outputs.ready == 'true'
+        run: uv python install 3.12 && uv sync --frozen --no-dev
+      - name: Reset demo workspace
+        if: steps.cfg.outputs.ready == 'true'
+        run: uv run --no-sync python scripts/reset_demo.py

@@ -50,7 +50,7 @@ def set_refresh_cookie(response: Response, raw_token: str, settings: Settings) -
         path=REFRESH_COOKIE_PATH,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
     )
 
 
@@ -61,7 +61,7 @@ def clear_refresh_cookie(response: Response, settings: Settings) -> None:
         path=REFRESH_COOKIE_PATH,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
     )
 
 

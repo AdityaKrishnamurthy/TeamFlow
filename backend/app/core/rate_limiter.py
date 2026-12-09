@@ -65,12 +65,20 @@ class RateLimitResult:
     reset_seconds: int
 
 
-def _extract_client_ip(scope: Scope) -> str:
-    for key, value in scope.get("headers", ()):
-        if key.lower() == b"x-forwarded-for":
-            first = str(value.decode("latin-1")).split(",", 1)[0].strip()
-            if first:
-                return first
+def _extract_client_ip(scope: Scope, trusted_hops: int = 1) -> str:
+    """Return the client IP as seen by the trusted proxy in front of the API.
+
+    Proxies append to X-Forwarded-For, so only the rightmost ``trusted_hops``
+    entries are written by infrastructure we trust. The leftmost entries are
+    whatever the client sent and could be forged to dodge rate limits.
+    """
+    if trusted_hops > 0:
+        for key, value in scope.get("headers", ()):
+            if key.lower() == b"x-forwarded-for":
+                raw = bytes(value).decode("latin-1")
+                hops = [h.strip() for h in raw.split(",") if h.strip()]
+                if hops:
+                    return hops[-min(trusted_hops, len(hops))]
     client = scope.get("client")
     if client and client[0]:
         return str(client[0])
@@ -103,7 +111,7 @@ def _select_bucket(
     if method == "OPTIONS" or path in {"/health", "/metrics"}:
         return None
 
-    client_ip = _extract_client_ip(scope)
+    client_ip = _extract_client_ip(scope, settings.trusted_proxy_hops)
     if path.startswith("/auth"):
         return f"rl:auth:ip:{client_ip}", settings.rate_limit_auth_per_minute
 

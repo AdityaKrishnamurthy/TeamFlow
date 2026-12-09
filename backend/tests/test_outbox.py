@@ -450,3 +450,49 @@ async def test_worker_lifecycle_startup_relay_and_shutdown(
         assert relayed == 0
     finally:
         await shutdown(ctx)
+
+
+async def test_in_process_relay_delivers_right_after_commit_without_worker(
+    db_engine: AsyncEngine,
+    redis_client: Redis,
+) -> None:
+    from app.services.inprocess_relay import InProcessOutboxRelay
+
+    session_factory = create_session_factory(db_engine)
+    delivered = asyncio.Event()
+    seen: list[str] = []
+
+    async def handle(event: OutboxEvent, *, redis: Redis) -> None:
+        _ = redis
+        seen.append(str(event.id))
+        delivered.set()
+
+    # Long sweep: delivery must come from the after-commit wakeup, not polling.
+    relay = InProcessOutboxRelay(
+        session_factory, handlers={"test.inprocess": handle}, redis=redis_client, sweep_seconds=3600
+    )
+    relay.start()
+    event_id = None
+    try:
+        await asyncio.sleep(0.2)  # let the startup drain finish
+        async with session_factory() as db:
+            evt = emit(db, "test.inprocess", {"n": 1})
+            await db.commit()
+            event_id = evt.id
+        await asyncio.wait_for(delivered.wait(), timeout=5)
+        assert seen == [str(event_id)]
+        status = None
+        for _ in range(50):  # the relay marks the row done right after the handler returns
+            async with session_factory() as db:
+                query = select(OutboxEvent.status).where(OutboxEvent.id == event_id)
+                status = (await db.execute(query)).scalar_one()
+            if status == OutboxStatus.DONE:
+                break
+            await asyncio.sleep(0.1)
+        assert status == OutboxStatus.DONE
+    finally:
+        await relay.stop()
+        if event_id is not None:
+            async with session_factory() as db:
+                await db.execute(delete(OutboxEvent).where(OutboxEvent.id == event_id))
+                await db.commit()
