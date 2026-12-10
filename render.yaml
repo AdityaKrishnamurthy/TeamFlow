@@ -28,6 +28,11 @@ services:
         value: none
       - key: OUTBOX_RELAY_IN_PROCESS
         value: "true"
+      # Slow safety sweep so Neon's free compute can scale to zero between
+      # sweeps while the service is kept awake. New events still go out at
+      # once (the relay wakes on commit); only retries wait for the sweep.
+      - key: OUTBOX_SWEEP_SECONDS
+        value: "1800"
       - key: RUN_MIGRATIONS_ON_START
         value: "1"
       - key: WEB_CONCURRENCY
