@@ -45,11 +45,17 @@ export function AppShell({
       </a>
 
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6">
+        <div
+          className={
+            fullWidth
+              ? "flex h-14 items-center justify-between gap-2 px-3 sm:px-6"
+              : "mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6"
+          }
+        >
           <div className="flex min-w-0 items-center gap-3">
             <Link
               href={user ? "/projects" : "/"}
-              className="flex shrink-0 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold tracking-tight hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+              className="-ml-1.5 flex shrink-0 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold tracking-tight hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
             >
               <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
                 <KanbanIcon className="size-4" aria-hidden="true" />
