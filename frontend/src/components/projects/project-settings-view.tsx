@@ -417,6 +417,7 @@ function ProjectSettingsContent({ projectId }: { projectId: string }) {
                       {canManageTarget ? (
                         <>
                           <Select
+                            items={assignableRoles}
                             value={member.role}
                             onValueChange={(nextRole) => {
                               if (
@@ -536,6 +537,7 @@ function ProjectSettingsContent({ projectId }: { projectId: string }) {
               <Field>
                 <FieldLabel htmlFor="invite-role">Role</FieldLabel>
                 <Select
+                  items={assignableRoles}
                   value={inviteRole}
                   onValueChange={(val) => {
                     if (val === "admin" || val === "member" || val === "viewer") {
@@ -629,6 +631,7 @@ function ProjectSettingsContent({ projectId }: { projectId: string }) {
                       Transfer ownership to another member
                     </label>
                     <Select
+                      items={otherMembers.map((m) => ({ value: m.user_id, label: `${m.name} (${m.email})` }))}
                       value={transferTarget}
                       onValueChange={(val) => setTransferTarget(val ?? "")}
                     >

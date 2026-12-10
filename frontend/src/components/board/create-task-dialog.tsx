@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { PRIORITY_SELECT_ITEMS, STATUS_SELECT_ITEMS } from "@/lib/board/board-state";
 import { ApiError } from "@/lib/api/client";
 import { api } from "@/lib/api/endpoints";
 import type { Member, TaskPriority, TaskStatus } from "@/lib/api/types";
@@ -186,6 +187,7 @@ export function CreateTaskDialog({
               <Field>
                 <FieldLabel htmlFor="task-create-status">Column</FieldLabel>
                 <Select
+                  items={STATUS_SELECT_ITEMS}
                   value={statusValue}
                   onValueChange={(val) => {
                     if (
@@ -213,6 +215,7 @@ export function CreateTaskDialog({
               <Field>
                 <FieldLabel htmlFor="task-create-priority">Priority</FieldLabel>
                 <Select
+                  items={PRIORITY_SELECT_ITEMS}
                   value={priorityValue}
                   onValueChange={(val) => {
                     const p = val as TaskPriority | null;
@@ -238,6 +241,7 @@ export function CreateTaskDialog({
               <Field>
                 <FieldLabel htmlFor="task-create-assignee">Assignee</FieldLabel>
                 <Select
+                  items={[{ value: "unassigned", label: "Unassigned" }, ...members.map((m) => ({ value: m.user_id, label: m.name }))]}
                   value={assigneeValue ?? "unassigned"}
                   onValueChange={(val) => setValue("assignee_id", val ?? "unassigned")}
                 >

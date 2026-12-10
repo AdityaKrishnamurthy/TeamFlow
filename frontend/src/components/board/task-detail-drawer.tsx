@@ -46,7 +46,7 @@ import type {
   Task,
   TaskPriority,
 } from "@/lib/api/types";
-import { COLUMN_META } from "@/lib/board/board-state";
+import { COLUMN_META, PRIORITY_SELECT_ITEMS, STATUS_SELECT_ITEMS } from "@/lib/board/board-state";
 import { getInitials } from "@/lib/navigation";
 
 const editTaskSchema = z.object({
@@ -251,6 +251,7 @@ function TaskEditForm({
           <Field>
             <FieldLabel htmlFor="drawer-task-status">Status</FieldLabel>
             <Select
+                  items={STATUS_SELECT_ITEMS}
               disabled={!canEdit}
               value={statusVal}
               onValueChange={(val) => {
@@ -279,6 +280,7 @@ function TaskEditForm({
           <Field>
             <FieldLabel htmlFor="drawer-task-priority">Priority</FieldLabel>
             <Select
+                  items={PRIORITY_SELECT_ITEMS}
               disabled={!canEdit}
               value={priorityVal}
               onValueChange={(val) => {
@@ -305,6 +307,7 @@ function TaskEditForm({
           <Field>
             <FieldLabel htmlFor="drawer-task-assignee">Assignee</FieldLabel>
             <Select
+                  items={[{ value: "unassigned", label: "Unassigned" }, ...members.map((m) => ({ value: m.user_id, label: m.name }))]}
               disabled={!canEdit}
               value={assigneeVal}
               onValueChange={(val) => form.setValue("assignee_id", val ?? "unassigned")}

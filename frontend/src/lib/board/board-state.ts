@@ -53,6 +53,21 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; className: str
   },
 };
 
+/** Label maps so a closed Select shows "In Progress", not "in_progress". */
+export const STATUS_SELECT_ITEMS = [
+  { value: "todo", label: "To Do" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "in_review", label: "In Review" },
+  { value: "done", label: "Done" },
+];
+
+export const PRIORITY_SELECT_ITEMS = [
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "urgent", label: "Urgent" },
+];
+
 export function compareDecimalPosition(a: string, b: string): number {
   const cleanA = a.trim();
   const cleanB = b.trim();
