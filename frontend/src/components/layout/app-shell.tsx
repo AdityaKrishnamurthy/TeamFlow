@@ -7,11 +7,12 @@ import { KanbanIcon, LogOutIcon, MoonIcon, SettingsIcon, SunIcon } from "lucide-
 import { useAuth } from "@/components/providers/auth-context";
 import { useTheme } from "@/components/providers/theme-provider";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -96,6 +97,7 @@ export function AppShell({
                   }
                 />
                 <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuGroup>
                   <DropdownMenuLabel className="font-normal">
                     <div className="flex flex-col gap-0.5">
                       <span className="truncate text-sm font-medium text-foreground">
@@ -106,6 +108,7 @@ export function AppShell({
                       </span>
                     </div>
                   </DropdownMenuLabel>
+                  </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     render={
@@ -129,15 +132,9 @@ export function AppShell({
               </DropdownMenu>
             ) : (
               <nav className="flex items-center gap-1.5" aria-label="Authentication">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  render={<Link href="/login">Sign in</Link>}
-                />
-                <Button
-                  size="sm"
-                  render={<Link href="/register">Get started</Link>}
-                />
+                <ButtonLink variant="ghost"
+                  size="sm" href="/login">Sign in</ButtonLink>
+                <ButtonLink size="sm" href="/register">Get started</ButtonLink>
               </nav>
             )}
           </div>

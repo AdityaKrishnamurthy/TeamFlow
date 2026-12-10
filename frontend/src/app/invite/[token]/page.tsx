@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircleIcon, CheckCircle2Icon, ClockIcon, MailCheckIcon } from "lucide-react";
@@ -10,7 +9,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { ProjectRoleBadge } from "@/components/projects/project-role-badge";
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
@@ -81,7 +80,7 @@ function InviteAcceptInner() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Button variant="outline" render={<Link href="/projects">Go to projects</Link>} />
+              <ButtonLink variant="outline" href="/projects">Go to projects</ButtonLink>
             </CardContent>
           </>
         ) : (
@@ -152,23 +151,13 @@ function InviteAcceptInner() {
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
-                  <Button
-                    className="w-full"
-                    render={
-                      <Link href={`/login?next=${encodeURIComponent(nextUrl)}`}>
+                  <ButtonLink className="w-full" href={`/login?next=${encodeURIComponent(nextUrl)}`}>
                         Sign in to accept
-                      </Link>
-                    }
-                  />
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    render={
-                      <Link href={`/register?next=${encodeURIComponent(nextUrl)}`}>
+                      </ButtonLink>
+                  <ButtonLink variant="outline"
+                    className="w-full" href={`/register?next=${encodeURIComponent(nextUrl)}`}>
                         Create account to accept
-                      </Link>
-                    }
-                  />
+                      </ButtonLink>
                 </div>
               )}
             </CardContent>

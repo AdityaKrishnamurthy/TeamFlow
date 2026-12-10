@@ -53,10 +53,10 @@ export function KanbanCardView({
       data-task-id={task.id}
       {...pointerListeners}
       className={cn(
-        "group relative flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-left text-card-foreground shadow-xs transition-shadow select-none hover:border-ring/50 hover:shadow-sm",
+        "group relative flex flex-col gap-2.5 rounded-lg border border-border/80 bg-card p-3 text-left text-card-foreground shadow-[0_1px_2px_oklch(0.2_0.02_262/0.06)] transition-[box-shadow,border-color] duration-150 select-none hover:border-foreground/15 hover:shadow-[0_4px_12px_-2px_oklch(0.2_0.02_262/0.1)]",
         canEdit && "cursor-grab active:cursor-grabbing",
-        isSelected && "ring-2 ring-primary",
-        isDragging && "opacity-40 shadow-md ring-2 ring-primary/50",
+        isSelected && "ring-2 ring-signal",
+        isDragging && "opacity-40 ring-2 ring-signal/50",
       )}
       onClick={() => {
         onOpen?.(task.id);

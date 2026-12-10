@@ -25,7 +25,7 @@ import { ProjectRoleBadge } from "@/components/projects/project-role-badge";
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -261,12 +261,9 @@ function ProjectSettingsContent({ projectId }: { projectId: string }) {
                 ? projectQuery.error.detail
                 : "You do not have access to this project."}
             </span>
-            <Button
-              variant="outline"
+            <ButtonLink variant="outline"
               size="sm"
-              className="w-fit"
-              render={<Link href="/projects">Back to projects</Link>}
-            />
+              className="w-fit" href="/projects">Back to projects</ButtonLink>
           </AlertDescription>
         </Alert>
       </div>
@@ -298,16 +295,11 @@ function ProjectSettingsContent({ projectId }: { projectId: string }) {
           </div>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          render={
-            <Link href={`/projects/${project.id}/board`} className="gap-1.5">
+        <ButtonLink variant="outline"
+          size="sm" className="gap-1.5" href={`/projects/${project.id}/board`}>
               <KanbanIcon className="size-4" aria-hidden="true" />
               <span>Open board</span>
-            </Link>
-          }
-        />
+            </ButtonLink>
       </div>
 
       <Card>
@@ -732,16 +724,11 @@ function ProjectSettingsContent({ projectId }: { projectId: string }) {
       </Card>
 
       <div>
-        <Button
-          variant="ghost"
-          size="sm"
-          render={
-            <Link href="/projects" className="gap-1.5">
+        <ButtonLink variant="ghost"
+          size="sm" className="gap-1.5" href="/projects">
               <ArrowLeftIcon className="size-4" aria-hidden="true" />
               <span>All projects</span>
-            </Link>
-          }
-        />
+            </ButtonLink>
       </div>
     </div>
   );

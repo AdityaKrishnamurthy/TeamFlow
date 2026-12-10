@@ -45,7 +45,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { ProjectRoleBadge } from "@/components/projects/project-role-badge";
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -68,6 +68,14 @@ import {
   mapTaskPagesCache,
   upsertTaskRecord,
 } from "@/lib/board/board-state";
+
+const PRIORITY_FILTER_ITEMS = [
+  { value: "all", label: "All priorities" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "urgent", label: "Urgent" },
+];
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -383,12 +391,9 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
               ? projectQuery.error.detail
               : "You do not have access to this project."}
           </span>
-          <Button
-            variant="outline"
+          <ButtonLink variant="outline"
             size="sm"
-            className="w-fit"
-            render={<Link href="/projects">Back to projects</Link>}
-          />
+            className="w-fit" href="/projects">Back to projects</ButtonLink>
         </AlertDescription>
       </Alert>
     );
@@ -427,16 +432,11 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
               <span>New task</span>
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            render={
-              <Link href={`/projects/${project.id}/settings`} className="gap-1.5">
+          <ButtonLink variant="outline"
+            size="sm" className="gap-1.5" href={`/projects/${project.id}/settings`}>
                 <SettingsIcon className="size-4" aria-hidden="true" />
                 <span>Settings</span>
-              </Link>
-            }
-          />
+              </ButtonLink>
         </div>
       </div>
 
@@ -459,6 +459,7 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
           </div>
 
           <Select
+            items={PRIORITY_FILTER_ITEMS}
             value={urlPriority || "all"}
             onValueChange={(val) =>
               updateUrlParams({ priority: val && val !== "all" ? val : null })
@@ -477,6 +478,10 @@ function ProjectBoardInner({ projectId }: { projectId: string }) {
           </Select>
 
           <Select
+            items={[
+              { value: "all", label: "All assignees" },
+              ...members.map((m) => ({ value: m.user_id, label: m.name })),
+            ]}
             value={urlAssignee || "all"}
             onValueChange={(val) =>
               updateUrlParams({ assignee: val && val !== "all" ? val : null })

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircleIcon, FolderKanbanIcon, KanbanIcon, SettingsIcon } from "lucide-react";
@@ -12,7 +11,7 @@ import { CreateProjectDialog } from "@/components/projects/create-project-dialog
 import { ProjectRoleBadge } from "@/components/projects/project-role-badge";
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -111,29 +110,20 @@ function ProjectsContent() {
               </CardHeader>
 
               <CardFooter className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
-                <Button
-                  size="sm"
-                  render={
-                    <Link href={`/projects/${project.id}/board`} className="gap-1.5">
-                      <KanbanIcon className="size-3.5" aria-hidden="true" />
-                      <span>Open board</span>
-                    </Link>
-                  }
-                />
-                <Button
+                <ButtonLink size="sm" className="gap-1.5" href={`/projects/${project.id}/board`}>
+                  <KanbanIcon className="size-3.5" aria-hidden="true" />
+                  <span>Open board</span>
+                </ButtonLink>
+                <ButtonLink
                   variant="ghost"
                   size="sm"
-                  render={
-                    <Link
-                      href={`/projects/${project.id}/settings`}
-                      className="gap-1.5"
-                      aria-label={`Settings for ${project.name}`}
-                    >
-                      <SettingsIcon className="size-3.5" aria-hidden="true" />
-                      <span>Settings</span>
-                    </Link>
-                  }
-                />
+                  className="gap-1.5"
+                  href={`/projects/${project.id}/settings`}
+                  aria-label={`Settings for ${project.name}`}
+                >
+                  <SettingsIcon className="size-3.5" aria-hidden="true" />
+                  <span>Settings</span>
+                </ButtonLink>
               </CardFooter>
             </Card>
           ))}

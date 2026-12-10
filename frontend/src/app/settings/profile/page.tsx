@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon, ArrowLeftIcon, CheckCircle2Icon } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -11,7 +10,7 @@ import { RequireAuth } from "@/components/auth/require-auth";
 import { AppShell } from "@/components/layout/app-shell";
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -81,16 +80,11 @@ function ProfileSettingsContent() {
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6">
       <div className="flex items-center gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          render={
-            <Link href="/projects" className="gap-1.5">
+        <ButtonLink variant="ghost"
+          size="sm" className="gap-1.5" href="/projects">
               <ArrowLeftIcon className="size-4" aria-hidden="true" />
               <span>Back to projects</span>
-            </Link>
-          }
-        />
+            </ButtonLink>
       </div>
 
       <div>

@@ -36,15 +36,15 @@ export function KanbanColumn({
       data-testid={`kanban-column-${status}`}
       aria-label={`${meta.label} column (${tasks.length} tasks)`}
       className={cn(
-        "flex min-h-[22rem] flex-col gap-3 rounded-xl border border-border bg-muted/35 p-3 transition-colors",
-        isOver && "border-primary/60 bg-primary/5",
+        "flex min-h-[22rem] flex-col gap-3 rounded-xl border border-border/70 bg-lane p-2.5 transition-[background-color,border-color] duration-150",
+        isOver && "border-signal/60 bg-signal/[0.06]",
       )}
     >
       <header className="flex items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-2">
           <span className={cn("size-2.5 rounded-full", meta.dotClass)} aria-hidden="true" />
-          <h2 className="text-sm font-semibold tracking-tight">{meta.label}</h2>
-          <Badge variant="secondary" className={cn("h-5 px-1.5 text-xs", meta.badgeClass)}>
+          <h2 className="text-[13px] font-semibold tracking-tight">{meta.label}</h2>
+          <Badge variant="secondary" className={cn("h-5 px-1.5 text-xs tabular-nums", meta.badgeClass)}>
             {tasks.length}
           </Badge>
         </div>
