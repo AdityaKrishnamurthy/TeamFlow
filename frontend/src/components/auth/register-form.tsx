@@ -20,7 +20,7 @@ import { sanitizeNextPath } from "@/lib/navigation";
 const registerSchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(120, "Name is too long."),
   email: z.string().email("Enter a valid email address."),
-  password: z.string().min(8, "Password must be at least 8 characters."),
+  password: z.string().min(10, "Password must be at least 10 characters.").max(128, "Password is too long."),
 });
 
 type RegisterFormValues = z.infer<typeof registerSchema>;
@@ -87,7 +87,7 @@ export function RegisterForm() {
                 id="register-name"
                 type="text"
                 autoComplete="name"
-                placeholder="Aditya Krishnamurthy"
+                placeholder="Your full name"
                 aria-invalid={!!errors.name}
                 {...register("name")}
               />
@@ -113,7 +113,7 @@ export function RegisterForm() {
                 id="register-password"
                 type="password"
                 autoComplete="new-password"
-                placeholder="At least 8 characters"
+                placeholder="At least 10 characters"
                 aria-invalid={!!errors.password}
                 {...register("password")}
               />
