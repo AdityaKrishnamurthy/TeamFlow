@@ -1,5 +1,23 @@
 # TeamFlow
 
+[![Live Demo](https://img.shields.io/badge/Live_Demo-TeamFlow-blue)](https://teamflow-ecru-phi.vercel.app)
+
+**[Live app](https://teamflow-ecru-phi.vercel.app)** · **[API health](https://teamflow-api-6mwl.onrender.com/health)**
+
+## Try It Out
+
+1. Create an account with your own email and a password of 10–128 characters.
+2. Create a project such as **Portfolio Launch**, then add **Publish the landing page** as a task.
+3. Move the task between board columns, change its priority, and try searching for it.
+4. Sign out and sign back in to see your saved projects and tasks.
+
+Accounts and project data persist in Neon Postgres. The frontend runs on Vercel;
+the API runs on Render Free with Upstash Redis. The free API can sleep after
+inactivity, so the first request may take about a minute. Email delivery is not
+configured for this deployment. Browsers that block third-party cookies may
+require signing in again after a reload because the frontend and API use
+different sites.
+
 Multi-tenant collaborative Kanban project tracker built with **FastAPI**, **SQLAlchemy 2.0 (async)**, **PostgreSQL 16**, **Redis 7**, **arq**, and **Next.js (App Router)**. Every architectural choice—transactional outbox delivery, optimistic `ETag`/`If-Match` concurrency, Redis Pub/Sub horizontal WebSockets, Lua token-bucket rate limiting, and indexed keyset pagination—is backed by automated integration tests and real-dataset benchmarks.
 
 ## Architecture
