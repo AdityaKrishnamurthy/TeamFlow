@@ -4,6 +4,16 @@
 
 **[Live app](https://teamflow-ecru-phi.vercel.app)** · **[API health](https://teamflow-api-6mwl.onrender.com/health)**
 
+## Screenshots
+
+**Landing page**
+
+![TeamFlow: Landing page](docs/screenshots/overview.jpg)
+
+**Kanban board populated with example tasks**
+
+![TeamFlow: Kanban board populated with example tasks](docs/screenshots/detail.jpg)
+
 ## Try It Out
 
 1. Create an account with your own email and a password of 10–128 characters.
