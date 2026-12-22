@@ -49,10 +49,14 @@ Free-plan adjustments, all set in [`render.yaml`](../render.yaml):
 # Neon CLI setup verification (December 22, 2026)
 
 Frontend deployed and verified HTTP 200 at
-`https://teamflow-ecru-phi.vercel.app`. Vercel project `teamflow` is connected
+`https://teamflow-ecru-phi.vercel.app`. API: `https://teamflow-api-6mwl.onrender.com`.
+Render service: `srv-dcl88r6k1f9s73fioa3g`, Free plan, Singapore, `backend/` Docker
+root. Upstash database `teamflow` is on the Free plan in Singapore with TLS.
+Both production and preview Vercel environments set `NEXT_PUBLIC_API_URL` to
+the hosted API. Vercel project `teamflow` is connected
 to `AdityaKrishnamurthy/TeamFlow` with root directory `frontend` and production
-branch `main`. This initial UI deployment is not yet a functional public demo:
-its hosted API URL must be configured after Render/Upstash provisioning.
+branch `main`. Hosted API checks passed registration, login, project/task creation,
+reading a saved task, and deletion. Temporary smoke-test data was removed.
 Local browser tests confirmed registration, sign-out, sign-in, and session
 restoration after reload against Neon. The disposable account was removed.
 
@@ -70,8 +74,8 @@ Verified: `neon deploy` reported no policy changes; Alembic applied all four
 migrations through `292e0b83649d`. A running local API registered and logged in
 a temporary user, created a project and task, read the persisted task, and
 deleted the test project. The temporary user was removed afterward. The local
-production frontend returned HTTP 200. Redis for this verification ran in local
-Docker; hosted Upstash, Render, and Vercel deployment remain separate steps.
+production frontend returned HTTP 200. The initial local verification used Docker
+Redis; subsequent hosted checks used Upstash, with a successful TLS PING.
 
 The first migration attempt failed because asyncpg's `verify-full` URL mode
 expected a Windows PostgreSQL root certificate file. Passing a verified Python

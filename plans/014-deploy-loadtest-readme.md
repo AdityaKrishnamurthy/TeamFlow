@@ -47,6 +47,15 @@ curl -s https://<api-domain>/health
 `docs/notes/014-deploy-and-load.md`: what p95 means, why local runs give stable numbers, what limited throughput.
 
 ## Completion record
+- Hosted deployment (December 22): frontend `https://teamflow-ecru-phi.vercel.app`,
+  API `https://teamflow-api-6mwl.onrender.com`; Render Free in Singapore with
+  Neon and Upstash Free (TLS, Singapore). Render deploy reached `live` and
+  `/health` returned 200. Hosted API smoke checks passed register/login,
+  project/task writes, task reads, and deletion. Public browser registration
+  created an account, then project/task creation and WebSocket Live state worked.
+  MIT license, GitHub About, website, topics, and README live link updated.
+  Email delivery, demo seed/nightly reset, and cross-browser cookie behavior
+  remain outstanding; this plan stays Blocked until its remaining criteria pass.
 - Browser verification: registration created a real account and navigated to
   Projects; sign-out returned to login; signing in with the same credentials
   succeeded; a reload restored the session. Replaced the personal-name
