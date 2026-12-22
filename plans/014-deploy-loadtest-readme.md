@@ -47,6 +47,20 @@ curl -s https://<api-domain>/health
 `docs/notes/014-deploy-and-load.md`: what p95 means, why local runs give stable numbers, what limited throughput.
 
 ## Completion record
+- Browser verification: registration created a real account and navigated to
+  Projects; sign-out returned to login; signing in with the same credentials
+  succeeded; a reload restored the session. Replaced the personal-name
+  placeholder and aligned frontend password validation with the backend's
+  10–128 character requirement. Frontend production build passed.
+- December 22 Neon setup: CLI linked project `orange-firefly-59009398` / `production`;
+  `neon deploy` succeeded and refreshed ignored credentials. All four Alembic
+  migrations applied through `292e0b83649d`. The running API passed register,
+  login, create project, create task, read task, and delete project checks against
+  Neon; temporary test data was removed. Production frontend build passed and
+  `/` returned 200. Baseline: 125 backend tests passed after starting Docker.
+  Final suite: 128 tests passed in 37.87s, including three URL/TLS regression tests.
+  Ruff and strict mypy passed. Vercel MCP was registered globally and OAuth login
+  succeeded; hosted frontend/API and Upstash provisioning remain outstanding.
 - Status: Blocked (all local engineering deliverables, load testing, tuning, README, and resume bullets complete; live cloud URLs await user Neon/Upstash/Render/Vercel credentials)
 - Live URL: Pending user cloud credentials (declarative configs ready in `render.yaml`, `frontend/vercel.json`, and `docs/deploy.md`)
 - k6 results: Baseline (`1` worker, 50 VUs, 30s against 200k-task Compose API): `123.11 req/s`, `3,718` reqs, `0.00%` failed, `p50=177.29ms`, `p95=370.60ms`. Tuned (`4` workers, `--no-access-log`, `WeakKeyDictionary` Lua cache): `326.20 req/s` (**2.65x**), `9,882` reqs, `0.00%` failed, `p50=28.80ms`, `p95=89.47ms` (**4.14x faster**), `p99=138.51ms`.

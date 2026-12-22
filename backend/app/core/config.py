@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     environment: str = "development"
 
     database_url: str = "postgresql+asyncpg://teamflow:teamflow@localhost:5432/teamflow"
+    database_url_unpooled: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = DEV_JWT_SECRET
     access_token_expire_minutes: int = 15

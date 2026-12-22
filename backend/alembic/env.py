@@ -5,6 +5,7 @@ import app.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
+from app.db.url import async_connect_args, async_database_url
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
@@ -22,13 +23,14 @@ def get_database_url() -> str:
     configured = config.get_main_option("sqlalchemy.url")
     if configured:
         return configured
-    return get_settings().database_url
+    settings = get_settings()
+    return settings.database_url_unpooled or settings.database_url
 
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
     context.configure(
-        url=get_database_url(),
+        url=async_database_url(get_database_url()),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -54,11 +56,12 @@ def do_run_migrations(connection: Connection) -> None:
 async def run_async_migrations() -> None:
     """Create an async engine and run migrations through run_sync."""
     section = config.get_section(config.config_ini_section, {})
-    section["sqlalchemy.url"] = get_database_url()
+    section["sqlalchemy.url"] = async_database_url(get_database_url())
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=async_connect_args(get_database_url()),
     )
 
     async with connectable.connect() as connection:

@@ -106,3 +106,10 @@
 
 
 
+# December 22, 2026 — Neon connection compatibility
+
+Retain SQLAlchemy/asyncpg rather than introducing a frontend database driver.
+Adapt Neon's standard URLs centrally, use `DATABASE_URL_UNPOOLED` for migrations,
+and validate TLS with Python's system trust store. This preserves the existing
+backend authorization layer and avoids manual edits to pulled credentials.
+

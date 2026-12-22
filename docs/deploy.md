@@ -12,8 +12,11 @@ Free-plan adjustments, all set in [`render.yaml`](../render.yaml):
 
 ## 1. Provision managed stores
 
-1. **Neon (PostgreSQL 16):** create a project and copy the connection string. Change the scheme to `postgresql+asyncpg://` and replace the query string with `?ssl=require` (asyncpg rejects `sslmode` and `channel_binding`):
-   `postgresql+asyncpg://<user>:<password>@<host>/<db>?ssl=require`
+1. **Neon (PostgreSQL 16):** run `neon deploy` in the linked repository to pull
+   `DATABASE_URL` and `DATABASE_URL_UNPOOLED` into the ignored `.env`. Keep the
+   generated URLs unchanged; the backend adapts the driver and TLS options.
+   Set both values on Render so runtime requests use the pooler and migrations
+   use a direct connection.
 2. **Upstash (Redis 7):** create a database and copy the TLS endpoint:
    `rediss://default:<password>@<host>:<port>/0`
 
@@ -43,3 +46,33 @@ Free-plan adjustments, all set in [`render.yaml`](../render.yaml):
 
 - Rate limits are on by default (10/min auth per IP, 120/min writes, 600/min reads) with a 1 MiB body limit.
 - Set usage alerts in Neon, Upstash and Vercel. The Render free instance sleeps after 15 minutes idle, and the first request after that takes about a minute.
+# Neon CLI setup verification (December 22, 2026)
+
+Frontend deployed and verified HTTP 200 at
+`https://teamflow-ecru-phi.vercel.app`. Vercel project `teamflow` is connected
+to `AdityaKrishnamurthy/TeamFlow` with root directory `frontend` and production
+branch `main`. This initial UI deployment is not yet a functional public demo:
+its hosted API URL must be configured after Render/Upstash provisioning.
+Local browser tests confirmed registration, sign-out, sign-in, and session
+restoration after reload against Neon. The disposable account was removed.
+
+The repository is linked locally to Neon project `orange-firefly-59009398`,
+branch `production`. Run `neon deploy` from the repository root to apply
+`neon.ts` and refresh the ignored `.env`. Do not commit `.env` or `.neon`.
+
+Keep the supplied `DATABASE_URL` for pooled application traffic and
+`DATABASE_URL_UNPOOLED` for direct Alembic migrations. The Python backend
+adapts standard PostgreSQL URLs to SQLAlchemy/asyncpg, translates TLS options,
+and uses the operating system certificate trust store with hostname verification.
+No JavaScript database driver is required by the frontend.
+
+Verified: `neon deploy` reported no policy changes; Alembic applied all four
+migrations through `292e0b83649d`. A running local API registered and logged in
+a temporary user, created a project and task, read the persisted task, and
+deleted the test project. The temporary user was removed afterward. The local
+production frontend returned HTTP 200. Redis for this verification ran in local
+Docker; hosted Upstash, Render, and Vercel deployment remain separate steps.
+
+The first migration attempt failed because asyncpg's `verify-full` URL mode
+expected a Windows PostgreSQL root certificate file. Passing a verified Python
+SSL context resolved this without disabling certificate validation.

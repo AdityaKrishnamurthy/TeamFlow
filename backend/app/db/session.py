@@ -8,13 +8,15 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings
+from app.db.url import async_connect_args, async_database_url
 
 
 def create_engine(database_url: str | None = None) -> AsyncEngine:
     """Build an async SQLAlchemy engine for PostgreSQL."""
     url = database_url or get_settings().database_url
     return create_async_engine(
-        url,
+        async_database_url(url),
+        connect_args=async_connect_args(url),
         pool_pre_ping=True,
         pool_size=10,
         max_overflow=20,
