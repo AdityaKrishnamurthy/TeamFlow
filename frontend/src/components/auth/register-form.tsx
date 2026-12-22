@@ -3,10 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon } from "lucide-react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
+import type { RegisterFormValues } from "@/lib/auth-resolvers";
 
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,13 +16,6 @@ import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/client";
 import { sanitizeNextPath } from "@/lib/navigation";
 
-const registerSchema = z.object({
-  name: z.string().trim().min(1, "Name is required.").max(120, "Name is too long."),
-  email: z.string().email("Enter a valid email address."),
-  password: z.string().min(10, "Password must be at least 10 characters.").max(128, "Password is too long."),
-});
-
-type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export function RegisterForm() {
   const { register: registerAccount, user } = useAuth();
@@ -46,7 +38,10 @@ export function RegisterForm() {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<RegisterFormValues>({
-    resolver: zodResolver(registerSchema),
+    resolver: async (values, context, options) => {
+      const { registerResolver } = await import("@/lib/auth-resolvers");
+      return registerResolver(values, context, options);
+    },
     defaultValues: { name: "", email: "", password: "" },
   });
 

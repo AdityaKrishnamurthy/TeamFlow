@@ -3,10 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon } from "lucide-react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
+import type { LoginFormValues } from "@/lib/auth-resolvers";
 
 import { useAuth } from "@/components/providers/auth-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,12 +19,6 @@ import { sanitizeNextPath } from "@/lib/navigation";
 const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL ?? "";
 const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD ?? "";
 
-const loginSchema = z.object({
-  email: z.string().email("Enter a valid email address."),
-  password: z.string().min(1, "Password is required."),
-});
-
-type LoginFormValues = z.infer<typeof loginSchema>;
 
 export function LoginForm() {
   const { login, user } = useAuth();
@@ -48,7 +41,10 @@ export function LoginForm() {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
-    resolver: zodResolver(loginSchema),
+    resolver: async (values, context, options) => {
+      const { loginResolver } = await import("@/lib/auth-resolvers");
+      return loginResolver(values, context, options);
+    },
     defaultValues: { email: "", password: "" },
   });
 

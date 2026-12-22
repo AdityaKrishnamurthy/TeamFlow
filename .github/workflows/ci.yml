@@ -150,3 +150,12 @@ jobs:
       - name: Run Lighthouse CI
         working-directory: frontend
         run: npm run lhci
+
+      - name: Upload Lighthouse reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-failure-reports
+          path: frontend/.lighthouseci
+          include-hidden-files: true
+          retention-days: 7
