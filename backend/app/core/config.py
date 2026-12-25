@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     # "none" is needed when the frontend and API are on different sites
     # (for example vercel.app + onrender.com); "lax" works under one domain.
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    cookie_path: str = "/auth"
     login_fail_limit: int = 5
     login_fail_window_seconds: int = 300
     rate_limit_auth_per_minute: int = 10

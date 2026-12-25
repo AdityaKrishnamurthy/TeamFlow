@@ -425,3 +425,89 @@ async def test_failed_login_rate_limiting_per_ip_and_email(
         headers={"X-Forwarded-For": "203.0.113.99"},
     )
     assert other_ip.status_code == 200
+
+
+async def test_custom_cookie_path_preserved_across_login_refresh_and_logout(
+    db_session: AsyncSession,
+    redis_client: object,
+    postgres_url: str,
+    redis_url: str,
+) -> None:
+    from collections.abc import AsyncGenerator
+
+    from app.db.redis import get_redis
+    from app.db.session import get_db
+    from app.main import create_app
+
+    proxy_settings = Settings(
+        database_url=postgres_url,
+        redis_url=redis_url,
+        jwt_secret="test-jwt-secret-key-at-least-32-bytes",
+        access_token_expire_minutes=15,
+        refresh_token_expire_days=7,
+        cookie_secure=True,
+        cookie_samesite="lax",
+        cookie_path="/api/auth",
+    )
+    app = create_app(proxy_settings)
+    app.state.redis = redis_client
+
+    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        yield db_session
+
+    async def override_get_redis() -> object:
+        return redis_client
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_redis] = override_get_redis
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="https://test",
+    ) as proxy_client:
+        await proxy_client.post(
+            "/auth/register",
+            json={
+                "name": "Proxy User",
+                "email": "proxy@example.com",
+                "password": "proxy-password-123",
+            },
+        )
+        login_resp = await proxy_client.post(
+            "/auth/login",
+            json={"email": "proxy@example.com", "password": "proxy-password-123"},
+        )
+        assert login_resp.status_code == 200
+        login_cookie = login_resp.headers["set-cookie"]
+        assert "Path=/api/auth" in login_cookie
+        assert "HttpOnly" in login_cookie
+        assert "Secure" in login_cookie
+        assert "samesite=lax" in login_cookie.lower()
+        assert "Max-Age=604800" in login_cookie
+
+        raw_token = login_cookie.split("refresh_token=", 1)[1].split(";", 1)[0]
+
+        refresh_resp = await proxy_client.post(
+            "/auth/refresh",
+            headers={"Cookie": f"refresh_token={raw_token}"},
+        )
+        assert refresh_resp.status_code == 200
+        refresh_cookie = refresh_resp.headers["set-cookie"]
+        assert "Path=/api/auth" in refresh_cookie
+        rotated_token = refresh_cookie.split("refresh_token=", 1)[1].split(";", 1)[0]
+        assert rotated_token != raw_token
+
+        logout_resp = await proxy_client.post(
+            "/auth/logout",
+            headers={"Cookie": f"refresh_token={rotated_token}"},
+        )
+        assert logout_resp.status_code == 204
+        logout_cookie = logout_resp.headers["set-cookie"]
+        assert "Path=/api/auth" in logout_cookie
+        assert "Max-Age=0" in logout_cookie
+
+        after_logout = await proxy_client.post(
+            "/auth/refresh",
+            headers={"Cookie": f"refresh_token={rotated_token}"},
+        )
+        assert after_logout.status_code == 401
