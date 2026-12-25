@@ -133,11 +133,3 @@ npm run lhci
 cd backend && uv run python scripts/seed_large.py
 docker run --rm --network teamflow_default -v "${PWD}/loadtest:/scripts" grafana/k6 run /scripts/board.js
 ```
-
-## Documentation & Architecture Notes
-
-- Product Requirements: [PRD.md](PRD.md)
-- Decision Log: [docs/DECISIONS.md](docs/DECISIONS.md)
-- Benchmarks & Query Plans: [docs/perf.md](docs/perf.md)
-- Cloud Deployment Guide (Neon / Upstash / Render / Vercel): [docs/deploy.md](docs/deploy.md)
-- Implementation Learning Notes: `docs/notes/001-setup.md` through `docs/notes/014-deploy-and-load.md`
